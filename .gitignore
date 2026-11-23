@@ -54,3 +54,7 @@ logs/
 *.log
 uploads/
 recordings/
+
+# Firmware: Wi-Fi/MQTT credentials live here, never in the repo.
+firmware/*/src/secrets.h
+firmware/**/.pio/
