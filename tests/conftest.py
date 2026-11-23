@@ -175,6 +175,42 @@ def virtual_device(mqtt_broker: BrokerHarness):
         device.disconnect()
     except Exception:
         pass
+    _clear_retained(mqtt_broker, device.device_id)
+
+
+def _clear_retained(broker: BrokerHarness, device_id: str) -> None:
+    """Erase a device's retained topics from the shared session broker.
+
+    The broker is session-scoped for speed, and state/status are published
+    retained on purpose -- a dashboard connecting late must still learn the
+    current state. The cost is that a device from an earlier test is replayed
+    to the next test's gateway on CONNACK, which made "no device is connected"
+    assertions pass alone and fail in the suite.
+
+    This runs from a throwaway client *after* the device has disconnected,
+    because a graceful disconnect publishes a retained ``online: false``
+    status on its way out -- clearing before that simply gets overwritten.
+    An empty retained payload is how MQTT deletes a retained message.
+    """
+    import paho.mqtt.client as mqtt
+    from paho.mqtt.enums import CallbackAPIVersion
+
+    from homepilot_contracts import topics
+
+    try:
+        cleaner = mqtt.Client(CallbackAPIVersion.VERSION2, client_id=f"cleaner-{free_port()}")
+        cleaner.connect(broker.host, broker.port, keepalive=10)
+        cleaner.loop_start()
+        for topic in (
+            topics.state_topic(device_id),
+            topics.status_topic(device_id),
+            topics.GATEWAY_STATUS,
+        ):
+            cleaner.publish(topic, payload=b"", qos=1, retain=True).wait_for_publish(timeout=2)
+        cleaner.loop_stop()
+        cleaner.disconnect()
+    except Exception:  # pragma: no cover - teardown must never fail a test
+        pass
 
 
 async def wait_for(predicate, *, timeout: float = 8.0, interval: float = 0.05, what: str = "condition"):

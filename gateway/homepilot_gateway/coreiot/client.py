@@ -45,6 +45,17 @@ _RPC_ID_RE = re.compile(r"/rpc/request/(\d+)$")
 RpcHandler = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
+def telemetry_payload(readings: SensorReadings) -> dict[str, Any]:
+    """The ``values`` object of a ThingsBoard telemetry message.
+
+    ThingsBoard stores one row per scalar key, so every value must be a
+    number, string or boolean -- a nested object would be rejected or stored
+    as an opaque string. Missing metrics are omitted rather than sent as null,
+    so a half-broken sensor does not overwrite good history with blanks.
+    """
+    return readings.model_dump(mode="json", exclude_none=True)
+
+
 @dataclass
 class CoreIotClient:
     """One MQTT connection to CoreIOT, using the device access token."""
@@ -141,7 +152,7 @@ class CoreIotClient:
     # ------------------------------------------------------------ publish --
     async def publish_telemetry(self, readings: SensorReadings, ts: int) -> bool:
         """Send one telemetry point. ThingsBoard accepts {"ts":..,"values":{..}}."""
-        values = readings.model_dump(mode="json", exclude_none=True)
+        values = telemetry_payload(readings)
         if not values:
             return False
         return self._publish(TELEMETRY_TOPIC, {"ts": ts, "values": values})

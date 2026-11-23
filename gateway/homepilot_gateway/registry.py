@@ -65,7 +65,9 @@ class DeviceRecord:
             "last_seen_ts": self.last_seen_ts,
             "last_telemetry_ts": self.last_telemetry_ts,
             "last_state_ts": self.last_state_ts,
-            "light": self.light.model_dump(mode="json"),
+            # color_hex alongside the RGB triple: the dashboard needs a CSS
+            # colour, and the contract's wire format is the triple.
+            "light": {**self.light.model_dump(mode="json"), "color_hex": self.light.color.to_hex()},
             "fan": self.fan.model_dump(mode="json"),
             "readings": self.readings.model_dump(mode="json") if self.readings else None,
             "last_command_id": self.last_command_id,

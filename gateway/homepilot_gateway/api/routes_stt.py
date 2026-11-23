@@ -60,7 +60,7 @@ async def transcribe(
                 written += len(chunk)
                 if written > limit:
                     raise HTTPException(
-                        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        status.HTTP_413_CONTENT_TOO_LARGE,
                         f"audio exceeds the {settings.stt_max_upload_mb} MB limit",
                     )
                 fh.write(chunk)

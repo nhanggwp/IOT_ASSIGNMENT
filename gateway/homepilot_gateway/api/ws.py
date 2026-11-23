@@ -67,14 +67,25 @@ async def websocket_endpoint(ws: WebSocket) -> None:
         reader = asyncio.create_task(_drain_client(ws))
         try:
             while True:
-                try:
-                    event = await asyncio.wait_for(queue.get(), timeout=PING_INTERVAL_S)
-                except TimeoutError:
-                    # Keep intermediaries from closing an idle socket.
+                # Race the next event against the client going away. Waiting on
+                # the queue alone would hold this subscriber -- and its queue --
+                # for up to one ping interval after a tab closes, because a
+                # disconnect is only noticed when the next send fails.
+                getter = asyncio.create_task(queue.get())
+                done, _ = await asyncio.wait(
+                    {getter, reader},
+                    timeout=PING_INTERVAL_S,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if reader in done:
+                    getter.cancel()
+                    break
+                if getter not in done:
+                    # Idle: keep intermediaries from closing the socket.
+                    getter.cancel()
                     await ws.send_text(json.dumps({"type": "ping", "ts": now_ms(), "data": {}}))
                     continue
-                if reader.done():
-                    break
+                event = getter.result()
                 await ws.send_text(json.dumps(event.to_dict(), ensure_ascii=False, default=str))
         except (WebSocketDisconnect, RuntimeError):
             pass
