@@ -1,0 +1,73 @@
+@import "tailwindcss";
+@import "../theme/tokens.css";
+
+/*
+ * Only genuinely global rules live here. Everything else is a utility at the
+ * call site, so there is one place to look for how a thing is styled.
+ */
+
+html {
+  background: var(--color-mist);
+  -webkit-text-size-adjust: 100%;
+  /* A single wide child (a chart's control row, a long device id) should never
+   * make the whole page scroll sideways on a phone. */
+  overflow-x: hidden;
+}
+
+body {
+  background: var(--color-mist);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* One visible focus ring everywhere, in the selection colour. Removing focus
+ * styling would make the dashboard unusable by keyboard, which matters here:
+ * the chat and the controls are the whole interface. */
+:focus-visible {
+  outline: 2px solid var(--color-purple);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+::selection {
+  background: var(--color-purple);
+  color: white;
+}
+
+/* Respect the OS setting. The live dashboard animates a pulse on every update,
+ * which is exactly what someone with vestibular sensitivity turns this on for. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@layer utilities {
+  /* The eyebrow from the reference board: DM Sans, uppercase, tracked, purple. */
+  .eyebrow {
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-purple);
+  }
+
+  .card {
+    background: var(--color-surface);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* Tabular figures: a temperature that jiggles as digits change is
+   * distracting on a dashboard that updates every few seconds. */
+  .nums {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+}

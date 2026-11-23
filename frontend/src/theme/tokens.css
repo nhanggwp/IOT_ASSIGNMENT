@@ -1,0 +1,47 @@
+/*
+ * HomePilot design tokens.
+ *
+ * Source: the UI/UX reference supplied by the project owner, "Calm academic
+ * surface, playful accents". These six colours and two families are the whole
+ * palette -- nothing else is introduced. Greys are `ink` at reduced opacity
+ * rather than new neutrals, which is what keeps the surface calm.
+ *
+ * Tailwind v4 reads the @theme block directly, so a token added here is
+ * immediately available as a utility (bg-mist, text-ink, rounded-card...).
+ * There is no second list to keep in sync.
+ */
+
+@theme {
+  /* --- palette ---------------------------------------------------------- */
+  --color-mist: #c9e1e6; /* screens / page background */
+  --color-surface: #ebf2f2; /* cards, panels, raised surfaces */
+  --color-ink: #23232d; /* text, dark buttons */
+  --color-cyan: #09eff8; /* actions, live state */
+  --color-purple: #4f18e9; /* selection, focus, active nav, eyebrows */
+  --color-pink: #e31665; /* likes, alerts, anomalies */
+
+  /* Derived neutrals. Opacity over `ink` keeps everything in one hue family. */
+  --color-ink-80: color-mix(in srgb, #23232d 80%, transparent);
+  --color-ink-60: color-mix(in srgb, #23232d 60%, transparent);
+  --color-ink-40: color-mix(in srgb, #23232d 40%, transparent);
+  --color-ink-20: color-mix(in srgb, #23232d 20%, transparent);
+  --color-ink-10: color-mix(in srgb, #23232d 10%, transparent);
+
+  /* --- type ------------------------------------------------------------- */
+  /* Fraunces for titles and big numbers, DM Sans for everything readable. */
+  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
+  --font-sans: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
+
+  /* --- shape ------------------------------------------------------------ */
+  --radius-card: 30px; /* cards */
+  --radius-pill: 999px; /* buttons, chips */
+  --radius-field: 16px; /* inputs, which read wrong as full pills */
+
+  /* Pill buttons are 48-52px tall; 48px is also the minimum touch target. */
+  --spacing-touch: 48px;
+  --spacing-pill: 52px;
+
+  /* A soft, low-contrast shadow: a hard drop shadow fights "calm academic". */
+  --shadow-card: 0 1px 2px rgba(35, 35, 45, 0.04), 0 8px 24px rgba(35, 35, 45, 0.06);
+  --shadow-lift: 0 2px 4px rgba(35, 35, 45, 0.06), 0 16px 40px rgba(35, 35, 45, 0.1);
+}
