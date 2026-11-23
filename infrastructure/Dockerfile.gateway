@@ -1,0 +1,77 @@
+# HomePilot gateway.
+#
+# Two stages so the runtime image carries no compiler toolchain: scikit-learn
+# and numpy may build from source on platforms without wheels, and those build
+# dependencies have no business in a container that faces the network.
+#
+#   docker build -f infrastructure/Dockerfile.gateway -t homepilot-gateway ..
+#
+# Speech recognition is deliberately NOT installed. The `stt` extra pulls torch
+# and transformers -- several gigabytes -- and the gateway is designed to start
+# and serve the dashboard without them, falling back to the text box. Add
+# `--build-arg INSTALL_STT=true` if you want voice inside the container.
+
+# ---------------------------------------------------------------- builder --
+FROM python:3.11-slim AS builder
+
+ARG INSTALL_STT=false
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+# Copy only what the package metadata needs first, so a source-only change
+# does not invalidate the dependency layer.
+COPY pyproject.toml README.md* ./
+COPY contracts/ contracts/
+COPY gateway/ gateway/
+COPY ai/ ai/
+COPY simulator/ simulator/
+
+RUN python -m venv /opt/venv \
+ && /opt/venv/bin/pip install --upgrade pip setuptools wheel \
+ && if [ "$INSTALL_STT" = "true" ]; then \
+        /opt/venv/bin/pip install ".[stt]"; \
+    else \
+        /opt/venv/bin/pip install "."; \
+    fi
+
+# ---------------------------------------------------------------- runtime --
+FROM python:3.11-slim AS runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:$PATH"
+
+# curl is not installed: the compose healthcheck uses urllib from the venv, so
+# the image needs no extra package to be probe-able.
+
+COPY --from=builder /opt/venv /opt/venv
+
+WORKDIR /app
+
+# The trained Isolation Forest is a build artefact, not a dependency: copying
+# it in means the container detects anomalies from first boot instead of
+# spending its warm-up window unprotected.
+COPY ai/models/ /app/ai/models/
+
+# /data holds the SQLite database and STT uploads; compose mounts a volume
+# there so telemetry history survives a container rebuild.
+RUN useradd --create-home --uid 10001 homepilot \
+ && mkdir -p /data/uploads \
+ && chown -R homepilot:homepilot /data /app
+
+USER homepilot
+
+EXPOSE 8000
+
+# No --reload and no --workers: the gateway holds one MQTT connection and one
+# in-process device registry, so a second worker would mean two gateways
+# fighting over the same client id and a dashboard whose state depends on
+# which worker answered.
+CMD ["uvicorn", "homepilot_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]

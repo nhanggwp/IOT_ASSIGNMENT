@@ -1,0 +1,47 @@
+# Virtual ESP32 controller node.
+#
+# The simulator publishes to the same topics, with the same envelope and the
+# same QoS as the firmware, so the gateway cannot tell the difference. That is
+# the point: MOCK_MODE swaps the device, never the backend logic.
+#
+#   docker build -f infrastructure/Dockerfile.simulator -t homepilot-sim ..
+
+FROM python:3.11-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+COPY pyproject.toml README.md* ./
+COPY contracts/ contracts/
+COPY gateway/ gateway/
+COPY ai/ ai/
+COPY simulator/ simulator/
+
+RUN python -m venv /opt/venv \
+ && /opt/venv/bin/pip install --upgrade pip setuptools wheel \
+ && /opt/venv/bin/pip install "."
+
+FROM python:3.11-slim AS runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:$PATH"
+
+COPY --from=builder /opt/venv /opt/venv
+
+RUN useradd --create-home --uid 10002 homepilot
+USER homepilot
+WORKDIR /home/homepilot
+
+# The entrypoint is a real file rather than a BuildKit heredoc, so this builds
+# with the classic builder and needs no `docker/dockerfile` frontend pulled
+# from the registry -- which matters on a restricted or offline network.
+COPY --chown=homepilot:homepilot infrastructure/simulator-entrypoint.sh /home/homepilot/entrypoint.sh
+
+ENTRYPOINT ["/home/homepilot/entrypoint.sh"]
