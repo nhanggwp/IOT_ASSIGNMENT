@@ -1,0 +1,102 @@
+# HomePilot AI - full local stack.
+#
+#   docker compose up -d mosquitto          # broker only (what the tests need)
+#   docker compose --profile full up -d     # broker + gateway + simulator + web
+#
+# The simulator and the gateway speak to the broker by service name, so the
+# same compose file works unchanged when MOCK_MODE=false and real ESP32 boards
+# join the broker over Wi-Fi -- only the simulator profile is dropped.
+
+name: homepilot
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: homepilot-mosquitto
+    restart: unless-stopped
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+      - "${MQTT_WS_PORT:-9001}:9001"
+    volumes:
+      - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+      - mosquitto-log:/mosquitto/log
+    healthcheck:
+      # mosquitto_sub exits non-zero if the broker is not accepting connections.
+      test: ["CMD-SHELL", "mosquitto_sub -h localhost -p 1883 -t '$$SYS/#' -C 1 -W 3 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.gateway
+    container_name: homepilot-gateway
+    restart: unless-stopped
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    environment:
+      MOCK_MODE: "${MOCK_MODE:-true}"
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      DATABASE_PATH: /data/homepilot.db
+      ANOMALY_MODEL_PATH: /app/ai/models/anomaly_iforest.joblib
+      STT_UPLOAD_DIR: /data/uploads
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      DEEPSEEK_MODEL: "${DEEPSEEK_MODEL:-deepseek-chat}"
+      COREIOT_ENABLED: "${COREIOT_ENABLED:-false}"
+      COREIOT_HOST: "${COREIOT_HOST:-app.coreiot.io}"
+      COREIOT_ACCESS_TOKEN: "${COREIOT_ACCESS_TOKEN:-}"
+      CORS_ORIGINS: "http://localhost:3000,http://127.0.0.1:3000"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    ports:
+      - "${GATEWAY_PORT:-8000}:8000"
+    volumes:
+      - gateway-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/system/health', timeout=3).status==200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  simulator:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.simulator
+    container_name: homepilot-simulator
+    restart: unless-stopped
+    profiles: ["full", "mock"]
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      SIM_DEVICE_ID: "${SIM_DEVICE_ID:-esp32-controller-01}"
+      SIM_INTERVAL_S: "${SIM_INTERVAL_S:-5}"
+      SIM_SCENARIO: "${SIM_SCENARIO:-normal}"
+
+  web:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE: "${NEXT_PUBLIC_API_BASE:-http://localhost:8000}"
+    container_name: homepilot-web
+    restart: unless-stopped
+    profiles: ["full"]
+    depends_on:
+      - gateway
+    environment:
+      NEXT_PUBLIC_API_BASE: "${NEXT_PUBLIC_API_BASE:-http://localhost:8000}"
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+
+volumes:
+  mosquitto-data:
+  mosquitto-log:
+  gateway-data:
