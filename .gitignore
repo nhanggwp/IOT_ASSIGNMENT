@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+dist/
+build/
+
+# Env / secrets
+.env
+.env.local
+*.pem
+*.key
+
+# Data & models
+data/*.db
+data/*.sqlite3
+data/*.sqlite
+*.db-journal
+*.db-wal
+*.db-shm
+ai/models/*.joblib
+ai/models/*.pkl
+!ai/models/.gitkeep
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+npm-debug.log*
+
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+firmware/**/.vscode/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+
+# Logs & runtime artifacts
+logs/
+*.log
+uploads/
+recordings/
