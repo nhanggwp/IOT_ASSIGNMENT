@@ -1,0 +1,64 @@
+{
+  "note": "Synthetic benchmark only: faults were injected by homepilot_ai.anomaly.dataset. NOT real-world performance.",
+  "train_samples_raw": 20160,
+  "test_samples_raw": 10080,
+  "test_samples_scored": 10076,
+  "warmup_samples_excluded": 4,
+  "true_anomaly_rate": 0.04396585946804287,
+  "variants": {
+    "forest_only": {
+      "precision": 0.6774,
+      "recall": 0.474,
+      "f1": 0.5578,
+      "tp": 210,
+      "fp": 100,
+      "fn": 233,
+      "tn": 9533,
+      "predicted_anomaly_rate": 0.0308
+    },
+    "forest_plus_rule_guard": {
+      "precision": 0.7456,
+      "recall": 0.6682,
+      "f1": 0.7048,
+      "tp": 296,
+      "fp": 101,
+      "fn": 147,
+      "tn": 9532,
+      "predicted_anomaly_rate": 0.0394
+    }
+  },
+  "roc_auc_decision_function": 0.9496,
+  "roc_auc_note": "Threshold-free: measures how well the score ranks faults above normal samples, independent of the contamination operating point.",
+  "recall_by_fault_kind": {
+    "spike": {
+      "n_samples": 33,
+      "recall_forest_only": 0.3333,
+      "recall_with_rule_guard": 1.0
+    },
+    "flatline": {
+      "n_samples": 326,
+      "recall_forest_only": 0.4018,
+      "recall_with_rule_guard": 0.5491
+    },
+    "impossible_humidity": {
+      "n_samples": 28,
+      "recall_forest_only": 0.6786,
+      "recall_with_rule_guard": 1.0
+    },
+    "sensor_dropout": {
+      "n_samples": 24,
+      "recall_forest_only": 1.0,
+      "recall_with_rule_guard": 1.0
+    },
+    "heat_event": {
+      "n_samples": 32,
+      "recall_forest_only": 0.7812,
+      "recall_with_rule_guard": 1.0
+    }
+  },
+  "false_alarm_rate_on_normal": {
+    "forest_only": 0.0104,
+    "with_rule_guard": 0.0105,
+    "n_normal_samples": 9633
+  }
+}
