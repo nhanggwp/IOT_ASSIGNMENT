@@ -1,0 +1,237 @@
+# Technology coverage
+
+How each required technology is implemented, and — separately — **how far it
+has actually been verified**. The two are not the same, and conflating them is
+the thing this document exists to prevent.
+
+## Verification tiers
+
+| Tier | Meaning |
+|---|---|
+| **T1 — Verified on real hardware** | Run on physical devices and observed to work. |
+| **T2 — Verified in software** | Exercised by automated tests against a real broker / real API, with no hardware. |
+| **T3 — Compiles / implemented, unverified** | The code exists and builds, but has never run against the thing it targets. |
+| **T4 — Not implemented** | Absent. |
+
+> **No item in this project is currently T1.** No hardware has been connected.
+> Every hardware-dependent claim below is T2 or T3, and says which.
+
+---
+
+## Required technologies
+
+### T06 — MQTT
+
+**Tier: T2.**
+
+Full contract in `docs/MQTT_CONTRACT.md`. QoS 1 throughout, retained `state`
+and `status`, Last-Will-and-Testament per device, wildcard subscriptions, and
+`command_id` de-duplication on both sides.
+
+Verified against a **real MQTT broker**, not a mock: the test suite starts an
+in-process `amqtt` broker on a free port, so QoS 1 delivery, retained-message
+replay on CONNACK, wildcard matching and LWT are all genuinely exercised. That
+matters because nearly all the subtle behaviour in this system — ack
+correlation, retained-state recovery, LWT-driven offline detection — exists
+only at the broker boundary and a stubbed client would test none of it.
+
+*Not verified:* an ESP32 publishing over Wi-Fi. The firmware's MQTT path is T3.
+
+---
+
+### T07 — Sensor nodes (DHT20, LDR, PIR)
+
+**Tier: T3 for hardware, T2 for the data path.**
+
+`firmware/sensor_node/src/main.cpp` runs five FreeRTOS tasks pinned across
+both cores: DHT20 (priority 3), light with a 5-sample median, PIR (priority 4,
+ISR-driven with a 5 s hold), ESP-NOW, and MQTT (priority 2, core 0). Shared
+readings sit behind a mutex.
+
+The DHT20 driver (`firmware/shared/homepilot_dht20.h`) is written from the
+datasheet — I²C at `0x38`, CRC-8 with polynomial `0x31` and init `0xFF`,
+all-zero-frame rejection. **It never returns the last good value on failure**,
+so a dead sensor looks dead rather than frozen, and the gateway's stuck-sensor
+detection still works.
+
+*Verified:* compiles for 8 board/peripheral combinations; the telemetry
+contract and the gateway's ingest path are covered by tests.
+*Not verified:* that any of these pins or sensors work. Every GPIO is an
+unverified placeholder — see `docs/HARDWARE_WIRING.md`.
+
+---
+
+### T08 — Actuators (RGB LED, fan, LCD)
+
+**Tier: T3 for hardware, T2 for the command path.**
+
+`firmware/controller_node/src/main.cpp`: validate-before-move, then **ack
+before state**, so the gateway can always attribute a state change to a
+command. LEDC PWM through a shim (`homepilot_pwm.h`) that supports both the
+channel API and arduino-esp32 core 3.x's pin-based API.
+
+Honest degradation is built in: a `set_lcd` with no display attached is acked
+**`error`**, not `applied`. With `HP_FAN_HAS_SPEED_CONTROL=0` (a relay driver)
+any speed above 0 becomes full on and is *reported that way*.
+
+Motor safety is enforced in documentation and in the code's structure: the fan
+pin drives a **driver input**, never a motor. See `docs/HARDWARE_WIRING.md`.
+
+*Verified:* the full command → ack → state → registry → dashboard path, end to
+end, against a real broker.
+*Not verified:* that an LED lights or a fan spins.
+
+---
+
+### T09 — Gateway / backend
+
+**Tier: T2.**
+
+FastAPI with an app factory and `lifespan`, `paho-mqtt` 2.x bridged into
+asyncio, SQLite in WAL mode behind a single connection and lock, an async
+event bus with bounded per-subscriber queues, command correlation with
+timeouts, and an audit log recording `issued_by` and latency for every command.
+
+REST and WebSocket surfaces are covered by tests that run the real app through
+`httpx.ASGITransport` and a real in-process uvicorn respectively.
+
+---
+
+### T10 — Web dashboard
+
+**Tier: T2.**
+
+Next.js 15/16 App Router, React 19, Tailwind v4, exported as static files and
+served by Nginx. Applies the supplied design system exactly: mist/surface/ink
+/cyan/purple/pink, Fraunces over DM Sans, 30 px cards, 48–52 px pill buttons.
+
+The dashboard never shows state it was not told about: no optimistic updates,
+absent readings render as "—" rather than 0, stale readings are labelled, and
+MOCK/REAL is in the header so a screenshot says which world it came from.
+
+*Verified:* build and typecheck clean; rendered against a live gateway with a
+virtual device, with telemetry, charts, controls, chat and the event feed all
+updating over the WebSocket; checked at 375 px and desktop with no overflow;
+a light command round-tripped through MQTT and came back acked.
+
+---
+
+### T11 — AI assistant (LLM)
+
+**Tier: T2, including one live call.**
+
+DeepSeek via its OpenAI-compatible API, with a tool-calling loop bounded by a
+round budget. Model name and API key are environment variables.
+
+Two guards that are not prompt-level:
+
+* **Round budget.** On exhaustion the model is asked for a plain-language
+  wrap-up with **no tools attached**, so it cannot keep acting.
+* **Confirmation gate.** `create_automation` and `delete_automation` return a
+  `pending_confirmation` rather than executing; only an explicit
+  `POST /api/ai/chat/confirm` runs them. The gate is in the gateway, not the
+  prompt, so the model cannot talk its way past it.
+
+The assistant is also forced to be honest: a tool result carries
+`acknowledged: false` when a device did not confirm, and the reply says
+"CHƯA được thiết bị xác nhận" rather than claiming success.
+
+*Verified:* 37 tests against a scripted provider covering the loop, tool-result
+feedback, malformed arguments, provider errors (401/402/429/500), the
+confirmation gate and the round budget — **plus one real call to the live
+DeepSeek API**, which turned "Bật đèn màu đỏ giúp mình" into
+`set_light(state=on, color=đỏ)`, acknowledged by the device over MQTT.
+
+---
+
+### T12 — Vietnamese speech recognition
+
+**Tier: T3 for the model, T2 for the pipeline.**
+
+PhoWhisper (`vinai/PhoWhisper-small`) through `transformers`' ASR pipeline,
+loaded lazily on first transcription so the gateway starts in seconds on a
+laptop with nothing cached. ffmpeg converts the browser's WebM/Opus to 16 kHz
+mono WAV; a WAV already in that form passes straight through.
+
+The uploaded file is deleted as soon as it is transcribed — no retained voice
+recordings — and that deletion is asserted by a test.
+
+The transcript is returned for review, **not** executed. A misheard sentence
+should not actuate hardware.
+
+*Verified:* 26 tests covering upload limits, rejected formats, the 503 path
+when the model is absent, deletion of the upload, and the real
+`_prepare_audio` pass-through using a genuine 16 kHz WAV.
+*Not verified:* PhoWhisper's accuracy on real Vietnamese speech. The model has
+not been downloaded or run here; the `stt` extra pulls several gigabytes.
+
+---
+
+### T13 — CoreIOT platform
+
+**Tier: T3.**
+
+ThingsBoard device API: telemetry, attributes and an RPC request/response
+round trip. The RPC method table is **closed** — an unknown method is refused
+rather than forwarded, and an ambiguous `setValue` is refused rather than
+guessed.
+
+*Verified:* 50 tests covering the method table (including that `reboot`,
+`eval`, `exec` and `__init__` are all refused), parameter coercion across the
+shapes ThingsBoard widgets send, provenance (`issued_by == "coreiot"`), and
+that `handle_rpc` never raises.
+*Not verified:* **anything against a live CoreIOT tenant.**
+`verified_against_live_platform` is `false` and the gateway says so. See
+`docs/COREIOT_SETUP.md`.
+
+---
+
+## Additional requirements
+
+### N01 — Anomaly detection
+
+**Tier: T2, on synthetic data.**
+
+Isolation Forest over rolling-window features with a deterministic
+plausibility-rule guard in front. The rules catch what a learned model is bad
+at (humidity > 100 %, out-of-range temperature, a value that has not changed
+for N samples); the forest catches the rest.
+
+Measured on **synthetic faults** — stated as such, because synthetic results
+are not real-world performance:
+
+```
+recall by fault kind: spike 1.00, flatline 0.56, impossible_humidity 1.00,
+                      sensor_dropout 1.00, heat_event 1.00
+forest-only ROC-AUC:  0.94
+```
+
+Flatline recall of 0.56 is reported rather than tuned away. It started at 0.00
+— a frozen reading is perfectly normal to a point-wise model — and run-length
+features brought it to 0.56. Real sensor faults will not look like these.
+
+### N02 — Automation rules
+
+**Tier: T2.**
+
+A small DSL (`{all|any|not|{metric, op, value}}`) with edge triggering,
+three-valued evaluation (a condition over a missing reading is *unknown*, not
+false), and a re-trigger window. Rules can be created from the dashboard, or in
+Vietnamese through the assistant — which routes through the confirmation gate.
+
+---
+
+## Summary
+
+| Item | Implemented | Tier | Blocker to T1 |
+|---|---|---|---|
+| T06 MQTT | Yes | T2 | Hardware on the broker |
+| T07 Sensors | Yes | T3 | Hardware; pins unverified |
+| T08 Actuators | Yes | T3 | Hardware; pins unverified |
+| T09 Gateway | Yes | T2 | — (no hardware dependency) |
+| T10 Dashboard | Yes | T2 | — (no hardware dependency) |
+| T11 LLM | Yes | T2 + live call | — |
+| T12 Vietnamese STT | Yes | T3 | Model download; real speech |
+| T13 CoreIOT | Yes | T3 | A live tenant |
+| N01 Anomaly detection | Yes | T2 (synthetic) | Real fault data |
+| N02 Automation | Yes | T2 | — |
