@@ -77,13 +77,13 @@ async def transcribe(
             f"{exc} -- bạn vẫn có thể gõ lệnh bằng tay trong ô chat.",
         ) from exc
     except STTError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     finally:
         dest.unlink(missing_ok=True)
 
     if not result.text:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Không nhận ra nội dung nào trong bản ghi âm. Hãy thử nói rõ hơn hoặc gõ lệnh.",
         )
     return TranscriptionResponse(**result.to_dict())

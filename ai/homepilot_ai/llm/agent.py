@@ -166,7 +166,7 @@ class DeepSeekAgent:
 
             tool_calls = msg.get("tool_calls") or []
             if not tool_calls:
-                reply.text = (msg.get("content") or "").strip()
+                reply.text = (msg.get("content") or "").strip() or self._fallback_text(reply)
                 return reply
 
             # Echo the assistant's tool-call message back verbatim: the API
@@ -206,13 +206,42 @@ class DeepSeekAgent:
                 ],
                 tools=None,
             )
-            reply.text = (data["choices"][0]["message"].get("content") or "").strip()
+            reply.text = (
+                data["choices"][0]["message"].get("content") or ""
+            ).strip() or self._fallback_text(reply)
         except LLMError:
             reply.text = (
                 "Mình đã thực hiện một số thao tác nhưng chưa tổng hợp được kết quả. "
                 "Bạn kiểm tra lại trạng thái thiết bị trên bảng điều khiển nhé."
             )
         return reply
+
+    @staticmethod
+    def _fallback_text(reply: AgentReply) -> str:
+        """Something to say when the model returns empty content.
+
+        A turn must never surface an empty bubble: the model occasionally stops
+        with no content after a tool call, and the user still needs to know
+        whether their request took effect. Phrased from what the tools actually
+        reported, never from an assumption that the command succeeded.
+        """
+        if not reply.tool_calls:
+            return "Mình chưa hiểu rõ yêu cầu. Bạn nói lại giúp mình nhé?"
+        acked = [c for c in reply.tool_calls if c.result.get("acknowledged") is True]
+        failed = [
+            c for c in reply.tool_calls
+            if "error" in c.result or c.result.get("acknowledged") is False
+        ]
+        if failed and not acked:
+            return (
+                "Mình đã gửi lệnh nhưng thiết bị chưa xác nhận. "
+                "Bạn kiểm tra lại trạng thái trên bảng điều khiển nhé."
+            )
+        if acked:
+            names = ", ".join(sorted({c.name for c in acked}))
+            return f"Mình đã thực hiện xong ({names})."
+        names = ", ".join(sorted({c.name for c in reply.tool_calls}))
+        return f"Mình đã kiểm tra ({names}) nhưng chưa tổng hợp được câu trả lời."
 
     async def confirm_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Execute a confirmation-gated tool after the user has agreed."""

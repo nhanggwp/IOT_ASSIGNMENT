@@ -87,7 +87,7 @@ async def confirm(
         )
     result = await agent.confirm_tool(req.tool, req.arguments)
     if "error" in result:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, result["error"])
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, result["error"])
 
     await db.add_chat_message(
         req.session_id, now_ms(), "assistant",

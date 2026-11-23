@@ -59,6 +59,14 @@ NAMED_COLORS: dict[str, tuple[int, int, int]] = {
 #: Longest first, so "xanh la" wins over "xanh".
 _SORTED_NAMES = sorted(NAMED_COLORS, key=len, reverse=True)
 
+#: Whole-word alternation, longest first. Word boundaries matter: a plain
+#: substring search makes "ultraviolet" a shade of purple and "lamp" a warm
+#: white, while "mau xanh la cay" still matches "xanh la" because the words
+#: are space-separated either way.
+_NAME_RE = re.compile(
+    r"(?<![0-9a-z])(" + "|".join(re.escape(n) for n in _SORTED_NAMES) + r")(?![0-9a-z])"
+)
+
 AMBIGUOUS = {"xanh"}
 
 
@@ -97,10 +105,10 @@ def parse_color(value: str | dict | None) -> RGB | None:
     if key in NAMED_COLORS:
         r, g, b = NAMED_COLORS[key]
         return RGB(r=r, g=g, b=b)
-    for name in _SORTED_NAMES:
-        if name in key:
-            r, g, b = NAMED_COLORS[name]
-            return RGB(r=r, g=g, b=b)
+    match = _NAME_RE.search(key)
+    if match:
+        r, g, b = NAMED_COLORS[match.group(1)]
+        return RGB(r=r, g=g, b=b)
     return None
 
 

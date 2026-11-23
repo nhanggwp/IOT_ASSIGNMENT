@@ -58,6 +58,8 @@ class MqttBridge:
 
         self._loop: asyncio.AbstractEventLoop | None = None
         self._connected = threading.Event()
+        #: Handler tasks scheduled from the paho thread, so stop() can drain them.
+        self._inflight: set[asyncio.Task[Any]] = set()
         self._ever_connected = False
         self._connect_attempts = 0
         self._last_error: str | None = None
@@ -160,6 +162,29 @@ class MqttBridge:
         self._client.loop_stop()
         self._client.disconnect()
         self._connected.clear()
+        await self._drain()
+
+    async def _drain(self, timeout: float = 2.0) -> None:
+        """Wait for handler tasks already scheduled to finish.
+
+        Disconnecting makes paho deliver whatever it had buffered (and a late
+        LWT from a peer can arrive in the same breath), each of which schedules
+        a handler task. Those tasks write to SQLite, so returning from stop()
+        while they are still pending means they run against a database the
+        caller has since closed -- which showed up as "Cannot operate on a
+        closed database" during shutdown. Yield first so any
+        call_soon_threadsafe callback still queued gets to create its task.
+        """
+        for _ in range(3):
+            await asyncio.sleep(0)
+            if not self._inflight:
+                continue
+            done, pending = await asyncio.wait(set(self._inflight), timeout=timeout)
+            if pending:
+                log.warning("mqtt: %d handler task(s) did not finish in time", len(pending))
+                for task in pending:
+                    task.cancel()
+                return
 
     # -------------------------------------------------------------- publish --
     def publish(
@@ -242,7 +267,11 @@ class MqttBridge:
             log.debug("mqtt: event loop unavailable, dropping message")
             return
         def _schedule() -> None:
+            # Runs on the event loop, so mutating _inflight here is safe even
+            # though the call originates on the paho thread.
             task = loop.create_task(coro)  # type: ignore[arg-type]
+            self._inflight.add(task)
+            task.add_done_callback(self._inflight.discard)
             task.add_done_callback(self._log_task_error)
         loop.call_soon_threadsafe(_schedule)
 

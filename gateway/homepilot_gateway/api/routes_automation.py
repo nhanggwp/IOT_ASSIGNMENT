@@ -79,7 +79,7 @@ async def create(
             description=req.description, enabled=req.enabled, source="user",
         )
     except AutomationError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
 
 @router.get("/{rule_id}", summary="One rule")

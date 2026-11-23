@@ -64,7 +64,7 @@ async def set_light(
         rgb = parse_color(req.color)
         if rgb is None:
             raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
                 f"unrecognised colour {req.color!r}; use #rrggbb, {{r,g,b}} or a known name",
             )
         params["color"] = rgb.model_dump()
@@ -77,7 +77,7 @@ async def set_light(
             device_id=req.device_id, issued_by=CommandOrigin.USER,
         )
     except CommandError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     return _respond(result, response)
 
 
@@ -94,7 +94,7 @@ async def set_fan(
             device_id=req.device_id, issued_by=CommandOrigin.USER,
         )
     except CommandError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     return _respond(result, response)
 
 
@@ -108,7 +108,7 @@ async def set_lcd(
             device_id=req.device_id, issued_by=CommandOrigin.USER,
         )
     except CommandError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     return _respond(result, response)
 
 
@@ -123,7 +123,7 @@ async def send_raw(
             wait_for_ack=req.wait_for_ack,
         )
     except CommandError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     return _respond(result, response)
 
 
