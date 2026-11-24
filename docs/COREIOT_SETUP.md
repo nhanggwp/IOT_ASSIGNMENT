@@ -226,3 +226,54 @@ which returns `{"success": true, "light": {...}, "fan": {...}, "online": ...}`.
 * The gateway sends telemetry and device state. It does not forward chat
   transcripts, audio, or anything from the LLM.
 * A token can be regenerated in the device's **Credentials** tab if exposed.
+
+## A dashboard switch that fails with "Request timeout"
+
+The RPC never reached this gateway. Check the gateway first, because its
+own counter settles the question without touching the platform:
+
+```bash
+curl -s localhost:8001/api/coreiot/status
+# {"connected": true, "telemetry_sent": 32, "rpc_received": 0, ...}
+```
+
+`connected: true` with telemetry climbing and `rpc_received` stuck at 0
+means the bridge is healthy and the request died on the CoreIOT side. Two
+causes seen on this project, in order of likelihood:
+
+1. **The widget targets a different device.** A switch widget stores a
+   device id, not an alias, in `config.targetDevice.deviceId`. Cloning a
+   dashboard copies the *source* dashboard's device id, so the switches
+   point at whatever device that dashboard used -- here an old, inactive
+   lab device -- and the RPC waits for a session that will never answer.
+   Compare it with the device whose access token is in `COREIOT_ACCESS_TOKEN`:
+
+   ```
+   GET /api/tenant/devices?pageSize=50&page=0        -> device ids and names
+   GET /api/device/{id}/credentials                  -> which token is whose
+   GET /api/plugins/telemetry/DEVICE/{id}/values/attributes/SERVER_SCOPE
+                                                     -> active true/false
+   ```
+
+   A device showing `active=false` while the gateway reports itself
+   connected is the giveaway: the switch is talking to the wrong one.
+
+2. **Two gateways sharing one access token.** Both present the same MQTT
+   client id, so each eviction kills the other's session and the RPC is
+   routed to whichever one just died. `connected: false` with
+   `last_error: null` is what a kicked session looks like. Per-process
+   session ids stop this silently corrupting the picture, but running two
+   gateways against one device token is still a misconfiguration.
+
+Once the target is right, the whole path can be checked without touching
+the dashboard, as a tenant:
+
+```
+POST /api/rpc/twoway/{deviceId}   {"method": "setFanState", "params": true}
+-> 200 in 2.6s
+   {"success":true,"acknowledged":true,"status":"applied","command_id":"..."}
+```
+
+That response is the full round trip: CoreIOT to the gateway over MQTT, on
+to the node, and the node's ack back. `acknowledged: true` means a device
+answered -- it does not mean a fan turned. Only eyes on the bench show that.
