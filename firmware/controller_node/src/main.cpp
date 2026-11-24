@@ -110,19 +110,32 @@ static void applyLight() {
 #endif
 }
 
+#if HP_FAN_HAS_SPEED_CONTROL
+// Whether LEDC actually granted a timer and channel for the fan pin at boot.
+// pwmAttach returns that and the old code threw the answer away: after a
+// refused attach, ledcWrite writes into nothing, so the pin stays low while
+// the node reports the fan running at whatever speed was asked for. A fan that
+// does not turn while /status insists it is at 100% is the worst kind of bug
+// to chase on a bench, so a refused channel now falls back to plain on/off --
+// and says so, in /status, rather than reporting a speed it cannot deliver.
+static bool g_fanPwmAttached = false;
+#endif
+
 static void applyFan() {
 #if HP_FAN_HAS_SPEED_CONTROL
-  const uint32_t duty = g_fan.on ? (g_fan.speed * HP_PWM_MAX) / 100 : 0;
-  pwmWrite(HP_PIN_FAN_PWM, HP_LEDC_CH_FAN, duty);
-  g_fan.speedControllable = true;
-#else
-  // A relay driver: on or off, nothing between. The reported speed is forced
-  // to what the hardware can actually do, so the dashboard does not show a
-  // 40% that means 100%.
+  if (g_fanPwmAttached) {
+    const uint32_t duty = g_fan.on ? (g_fan.speed * HP_PWM_MAX) / 100 : 0;
+    pwmWrite(HP_PIN_FAN_PWM, HP_LEDC_CH_FAN, duty);
+    g_fan.speedControllable = true;
+    return;
+  }
+#endif
+  // A relay driver, or a PWM channel we did not get: on or off, nothing
+  // between. The reported speed is forced to what the hardware can actually
+  // do, so the dashboard does not show a 40% that means 100%.
   digitalWrite(HP_PIN_FAN_PWM, g_fan.on ? HIGH : LOW);
   g_fan.speed = g_fan.on ? 100 : 0;
   g_fan.speedControllable = false;
-#endif
 }
 
 static void refreshLcd() {
@@ -384,6 +397,32 @@ static void httpStatus() {
   peer["light_raw"] = g_peerLightRaw;
   peer["motion"] = g_peerMotion;
 
+  // The firmware states its own GPIO assignments, so wiring can be checked
+  // against what is running rather than against what a doc claims is running.
+  JsonObject pins = doc["pins"].to<JsonObject>();
+  pins["fan_pwm"] = HP_PIN_FAN_PWM;
+#if HP_FAN_HAS_DIRECTION
+  pins["fan_dir"] = HP_PIN_FAN_DIR;
+#endif
+#if HP_LED_MODE == HP_LED_MODE_PWM
+  pins["led_r"] = HP_PIN_LED_R;
+  pins["led_g"] = HP_PIN_LED_G;
+  pins["led_b"] = HP_PIN_LED_B;
+#else
+  pins["ws2812"] = HP_PIN_WS2812;
+#endif
+  pins["i2c_sda"] = HP_PIN_I2C_SDA;
+  pins["i2c_scl"] = HP_PIN_I2C_SCL;
+#if HP_STATUS_LED_ENABLED
+  pins["status_led"] = HP_PIN_STATUS_LED;
+#endif
+  pins["fan_speed_control"] = (bool)HP_FAN_HAS_SPEED_CONTROL;
+#if HP_FAN_HAS_SPEED_CONTROL
+  // Reported apart from the build flag: asking for PWM and getting it are
+  // different things, and only the second makes the fan obey a speed.
+  pins["fan_pwm_attached"] = g_fanPwmAttached;
+#endif
+
   doc["lcd_available"] = g_lcd.available();
 
   String out;
@@ -428,6 +467,82 @@ static void httpFan() {
   applyFan();
   publishState();
   httpStatus();
+}
+
+// ---- /pin: drive one GPIO for a bounded time, for bring-up only -----------
+//
+// Working out which connector a module is actually plugged into is otherwise a
+// matter of reading silkscreen with a torch, or rebuilding the firmware once
+// per guess. This drives a single pin HIGH for a bounded time and releases it
+// again, so a fan, relay or LED can be *located* by watching the bench rather
+// than by guessing. It is deliberately narrow:
+//
+//   * only pins this board actually brings out to a header or Grove port;
+//   * never the SPI flash / PSRAM bus, the USB data pins or a boot strap;
+//   * never a pin already owned by an LEDC channel -- digitalWrite would fight
+//     the peripheral there, so /light covers D2-D4 and /fan covers D6.
+//
+// The pin goes back to INPUT afterwards: a probe must not leave an output
+// latched against whatever turned out to be plugged in.
+static bool pinIsProbeable(int gpio) {
+  if (gpio < 0 || gpio > 48) return false;
+
+#if HP_BOARD == HP_BOARD_ESP32
+  if (gpio >= 6 && gpio <= 11) return false;   // SPI flash
+  if (gpio == 0) return false;                 // boot strap
+#else
+  // ESP32-S3: 26-32 is the SPI flash bus and 33-37 the octal PSRAM bus on the
+  // 16 MB modules these boards carry; 19/20 are USB D-/D+, which is the only
+  // serial link on a board with no UART bridge. GPIO0 and GPIO46 are straps.
+  if (gpio >= 26 && gpio <= 37) return false;
+  if (gpio == 19 || gpio == 20) return false;
+  if (gpio == 0 || gpio == 46) return false;
+#endif
+
+  // Never a pin this build already drives: digitalWrite would fight LEDC or
+  // the I2C peripheral, and the result would be a misleading probe rather than
+  // a clean one. Each of those pins has its own endpoint instead.
+  if (gpio == HP_PIN_FAN_PWM) return false;             // /fan
+#if HP_FAN_HAS_DIRECTION
+  if (gpio == HP_PIN_FAN_DIR) return false;
+#endif
+#if HP_LED_MODE == HP_LED_MODE_PWM
+  if (gpio == HP_PIN_LED_R || gpio == HP_PIN_LED_G || gpio == HP_PIN_LED_B) {
+    return false;                                       // /light
+  }
+#else
+  if (gpio == HP_PIN_WS2812) return false;              // /light
+#endif
+  if (gpio == HP_PIN_I2C_SDA || gpio == HP_PIN_I2C_SCL) return false;
+#if HP_STATUS_LED_ENABLED
+  if (gpio == HP_PIN_STATUS_LED) return false;
+#endif
+  return true;
+}
+
+static void httpPin() {
+  if (!g_http.hasArg("gpio")) {
+    g_http.send(400, "application/json", "{\"error\":\"gpio=<n> required\"}");
+    return;
+  }
+  const int gpio = g_http.arg("gpio").toInt();
+  if (!pinIsProbeable(gpio)) {
+    g_http.send(400, "application/json",
+                "{\"error\":\"gpio is not probeable on this board -- it is a bus, a "
+                "strap, or already driven by LEDC; use /light for D2-D4 and /fan for D6\"}");
+    return;
+  }
+  const int ms = constrain(g_http.hasArg("ms") ? g_http.arg("ms").toInt() : 2000, 50, 10000);
+
+  pinMode(gpio, OUTPUT);
+  digitalWrite(gpio, HIGH);
+  delay(ms);
+  digitalWrite(gpio, LOW);
+  pinMode(gpio, INPUT);
+
+  char out[96];
+  snprintf(out, sizeof(out), "{\"gpio\":%d,\"driven_ms\":%d,\"released\":true}", gpio, ms);
+  g_http.send(200, "application/json", out);
 }
 
 // A single place to confirm the wiring before trusting anything else.
@@ -513,7 +628,9 @@ static void task_mqtt(void* arg) {
     } else if (!up) {
       announced = false;
     }
+#if HP_STATUS_LED_ENABLED
     digitalWrite(HP_PIN_STATUS_LED, up ? HIGH : ((millis() / 500) % 2));
+#endif
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
@@ -572,7 +689,9 @@ void setup() {
   Serial.println("THE FAN PIN MUST DRIVE A MOTOR DRIVER INPUT, NEVER THE MOTOR.");
   Serial.println("VERIFY THESE PINS against your board before connecting anything.");
 
+#if HP_STATUS_LED_ENABLED
   pinMode(HP_PIN_STATUS_LED, OUTPUT);
+#endif
 
   g_stateMutex = xSemaphoreCreateMutex();
   configASSERT(g_stateMutex != nullptr);
@@ -584,11 +703,16 @@ void setup() {
 #endif
 
 #if HP_FAN_HAS_SPEED_CONTROL
-  pwmAttach(HP_PIN_FAN_PWM, HP_LEDC_CH_FAN, HP_PWM_FREQ_HZ, HP_PWM_RESOLUTION_BITS);
+  g_fanPwmAttached =
+      pwmAttach(HP_PIN_FAN_PWM, HP_LEDC_CH_FAN, HP_PWM_FREQ_HZ, HP_PWM_RESOLUTION_BITS);
+  if (!g_fanPwmAttached) {
+    Serial.printf("[fan] LEDC refused GPIO%d -- falling back to on/off\n", HP_PIN_FAN_PWM);
+    pinMode(HP_PIN_FAN_PWM, OUTPUT);
+  }
 #else
   pinMode(HP_PIN_FAN_PWM, OUTPUT);
 #endif
-#ifdef HP_PIN_FAN_DIR
+#if HP_FAN_HAS_DIRECTION && defined(HP_PIN_FAN_DIR)
   pinMode(HP_PIN_FAN_DIR, OUTPUT);
   digitalWrite(HP_PIN_FAN_DIR, HIGH);  // one direction only; a fan never reverses
 #endif
@@ -623,9 +747,10 @@ void setup() {
   g_http.on("/light", httpLight);
   g_http.on("/fan", httpFan);
   g_http.on("/selftest", httpSelfTest);
+  g_http.on("/pin", httpPin);
   g_http.onNotFound([]() {
     g_http.send(404, "application/json",
-                "{\"error\":\"not found\",\"routes\":[\"/status\",\"/light\",\"/fan\",\"/selftest\"]}");
+                "{\"error\":\"not found\",\"routes\":[\"/status\",\"/light\",\"/fan\",\"/selftest\",\"/pin\"]}");
   });
   g_http.begin();
 
