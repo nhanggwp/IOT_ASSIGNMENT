@@ -187,6 +187,45 @@ temperature 0.3. Voice is therefore a convenience path, not a dependable one.
 The dashboard already reflects this -- a transcript is placed in the composer
 for review and never auto-sent.
 
+### Three alternative models were measured. None is better.
+
+Same eight utterances, same scorer, same machine.
+
+| Model | Mean WER | Exact | Total inference | Load |
+|---|---|---|---|---|
+| **`vinai/PhoWhisper-small`** (in use) | **0.125** | **6/8** | 26.7 s | 6.2 s cached |
+| `vinai/PhoWhisper-medium` | 0.312 | 5/8 | 99.4 s | 2045 s |
+| `nguyenvulebinh/wav2vec2-base-vietnamese-250h` | 0.338 | 3/8 | **1.6 s** | 140 s |
+| `openai/whisper-large-v3-turbo` | 0.368 | 4/8 | 477.5 s | 915 s |
+
+**The model already in use won, and the larger model from the same family was
+worse.** PhoWhisper-medium broke a phrase small gets right -- "tắt đèn"
+became "tóc đen" -- so size is not the lever here.
+
+Two results need their caveats stated rather than taken at face value:
+
+* `whisper-large-v3-turbo` rendered "năm mươi phần trăm" as "50%". That is
+  semantically correct and the scorer counts it as an error, because it
+  compares words. Its real error count is 3 of 8, not 4. It is still
+  unusable here for a different reason: **~60 s per utterance on this CPU**,
+  against 3 s for PhoWhisper-small.
+* `wav2vec2` is **roughly 300x faster** than large-v3-turbo and 17x faster
+  than PhoWhisper-small, which would matter on constrained hardware. It also
+  emits no punctuation or capitalisation and was the least accurate, failing
+  even "bật đèn" (→ "bậc đèn").
+
+**The finding that actually matters: every one of the four models produced
+"bật quà" for "bật quạt".** Not one got it right. So the weak spot in the
+voice path is not a model-size problem and will not be fixed by swapping
+checkpoints. Combined with the prompt-conditioning result below, the cheap
+options are exhausted: improving this needs fine-tuning on the command
+vocabulary, or a rescoring pass that knows the device nouns.
+
+**Sample size: 8 synthetic utterances.** Differences of a few hundredths of
+WER between these models mean nothing at this scale. What the run supports is
+the ordering at the extremes and the unanimous `quạt` failure, not a precise
+ranking.
+
 ### Prompt conditioning does not work on PhoWhisper
 
 Whisper can be biased toward an expected vocabulary by passing `prompt_ids`,

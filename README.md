@@ -38,7 +38,7 @@ a real ESP32 changes the device, not one line of backend logic.
 | Firmware | Compiles for **8 board/peripheral combinations** |
 | Hardware | **None connected.** Every GPIO is an unverified placeholder. |
 | CoreIOT | Implemented, **never run against a live tenant** |
-| PhoWhisper | Run: mean WER **0.125** on 8 commands, but **synthetic TTS audio, never a human voice** |
+| PhoWhisper | Run: mean WER **0.125** on 8 commands (synthetic TTS, never a human voice). Best of four models measured — medium, wav2vec2 and whisper-large-v3-turbo all scored worse |
 | DeepSeek | Verified with a **real API call** |
 
 `docs/TECHNOLOGY_COVERAGE.md` states the verification tier of every requirement.
