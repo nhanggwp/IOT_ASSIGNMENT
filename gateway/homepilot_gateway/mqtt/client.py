@@ -20,8 +20,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import paho.mqtt.client as mqtt
-from pydantic import BaseModel
-
 from homepilot_contracts import (
     AckMessage,
     ContractError,
@@ -29,8 +27,10 @@ from homepilot_contracts import (
     StatusMessage,
     TelemetryMessage,
     encode,
+    now_ms,
     topics,
 )
+from pydantic import BaseModel
 
 log = logging.getLogger(__name__)
 
@@ -258,6 +258,10 @@ class MqttBridge:
             self._decode_errors += 1
             log.warning("mqtt: dropping malformed payload on %s: %s", topic, ContractError(str(exc)))
             return
+        # Unsynchronised ESP32 clocks send millis() since boot. Use reception
+        # time for storage, chart windows and presence until they have UTC.
+        if getattr(parsed, "mode", None) == "real" and parsed.ts < 1_000_000_000_000:
+            parsed = parsed.model_copy(update={"ts": now_ms()})
         self._run_async(handler(parsed))
 
     def _run_async(self, coro: Awaitable[None]) -> None:

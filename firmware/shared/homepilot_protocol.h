@@ -16,11 +16,11 @@ namespace homepilot {
 
 // --------------------------------------------------------------- versions --
 // Bumped when the payload shape changes in a way a peer must notice.
-constexpr const char* SCHEMA_TELEMETRY = "telemetry.v1";
-constexpr const char* SCHEMA_COMMAND   = "command.v1";
-constexpr const char* SCHEMA_ACK       = "ack.v1";
-constexpr const char* SCHEMA_STATE     = "state.v1";
-constexpr const char* SCHEMA_STATUS    = "status.v1";
+constexpr const char* SCHEMA_TELEMETRY = "homepilot.telemetry.v1";
+constexpr const char* SCHEMA_COMMAND   = "homepilot.command.v1";
+constexpr const char* SCHEMA_ACK       = "homepilot.ack.v1";
+constexpr const char* SCHEMA_STATE     = "homepilot.state.v1";
+constexpr const char* SCHEMA_STATUS    = "homepilot.status.v1";
 
 // ----------------------------------------------------------------- topics --
 constexpr const char* ROOT = "homepilot";
@@ -72,8 +72,8 @@ constexpr const char* ACK_ERROR     = "error";
 constexpr const char* ORIGIN_DEVICE = "device";
 
 // ------------------------------------------------------------------ roles --
-constexpr const char* ROLE_SENSOR     = "sensor";
-constexpr const char* ROLE_CONTROLLER = "controller";
+constexpr const char* ROLE_SENSOR     = "sensor_node";
+constexpr const char* ROLE_CONTROLLER = "controller_node";
 
 constexpr const char* MODE_REAL = "real";
 
@@ -81,7 +81,7 @@ constexpr const char* MODE_REAL = "real";
 constexpr const char* HEALTH_OK      = "ok";
 constexpr const char* HEALTH_STALE   = "stale";
 constexpr const char* HEALTH_FAULT   = "fault";
-constexpr const char* HEALTH_MISSING = "missing";
+constexpr const char* HEALTH_MISSING = "absent";
 
 // QoS 1 everywhere: a dropped command or a lost ack is a user-visible bug,
 // and QoS 2's extra round trip buys nothing we need given commands carry

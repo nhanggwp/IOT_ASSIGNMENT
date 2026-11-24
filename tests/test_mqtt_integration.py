@@ -19,7 +19,10 @@ from homepilot_contracts import (
     CommandMessage,
     CommandOrigin,
     PowerState,
+    SensorReadings,
+    TelemetryMessage,
     encode,
+    now_ms,
     topics,
 )
 
@@ -27,6 +30,22 @@ pytestmark = pytest.mark.integration
 
 
 class TestTelemetryIngest:
+    async def test_real_device_uptime_is_stored_at_receive_time(self, app):
+        before = now_ms()
+        msg = TelemetryMessage(
+            device_id="real-unsynced-sensor", mode="real", ts=5000,
+            readings=SensorReadings(temperature_c=26.5, motion=False),
+        )
+        app.state.mqtt.publish(topics.telemetry_topic(msg.device_id), encode(msg))
+        rec = await wait_for(
+            lambda: app.state.registry.get(msg.device_id), what="real sensor telemetry",
+        )
+        assert before <= rec.last_seen_ts <= now_ms()
+        assert rec.online
+        # The same normalised timestamp feeds both presence and chart history.
+        history = await app.state.db.telemetry_history(device_id=msg.device_id, since_ts=before)
+        assert history and history[0]["ts"] == rec.last_seen_ts
+
     async def test_published_telemetry_reaches_registry_and_database(self, app, virtual_device):
         """Device -> broker -> gateway -> registry + SQLite."""
         msg = virtual_device.tick()

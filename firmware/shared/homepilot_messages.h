@@ -140,7 +140,7 @@ inline size_t buildStatus(char* out, size_t outLen, const String& deviceId, uint
   doc["online"] = online;
   doc["role"] = role;
   doc["firmware"] = firmware;
-  doc["uptime_s"] = (uint32_t)(millis() / 1000);
+  doc["mode"] = MODE_REAL;
   if (reason != nullptr && *reason != '\0') doc["reason"] = reason;
   if (ip != nullptr && *ip != '\0') doc["ip"] = ip;
   return serializeJson(doc, out, outLen);

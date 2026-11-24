@@ -6,6 +6,9 @@ on. A change that breaks a test here breaks the wire format.
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 from homepilot_contracts import (
     RGB,
@@ -31,6 +34,19 @@ from homepilot_contracts import (
 
 
 class TestEnvelope:
+    @pytest.mark.parametrize("constant,model", [
+        ("SCHEMA_TELEMETRY", TelemetryMessage),
+        ("SCHEMA_COMMAND", CommandMessage),
+        ("SCHEMA_ACK", AckMessage),
+        ("SCHEMA_STATE", DeviceStateMessage),
+        ("SCHEMA_STATUS", StatusMessage),
+    ])
+    def test_firmware_schema_matches_gateway(self, constant, model):
+        header = (Path(__file__).parents[1] / "firmware/shared/homepilot_protocol.h").read_text()
+        value = re.search(rf'{constant}\s*=\s*"([^"]+)"', header)
+        assert value is not None
+        assert value.group(1) == model.model_fields["schema_"].default
+
     def test_wire_field_is_schema_not_schema_underscore(self):
         """The JSON key must be 'schema'; firmware parses that exact name."""
         msg = TelemetryMessage(device_id="d1", readings=SensorReadings(temperature_c=25.0))
