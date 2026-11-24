@@ -129,8 +129,20 @@ A common-cathode LED needs a series resistor per channel (220 Ω is a
 reasonable starting point at 3.3 V). Driving the LED straight from a GPIO with
 no resistor will overdrive it.
 
-A WS2812 strip is the alternative: one data pin, its own 5 V supply, and a
-common ground. Build with `-D HP_USE_WS2812=1 -D HP_PIN_WS2812=48`.
+An addressable WS2812 is the alternative: one data pin, its own 5 V supply,
+and a common ground. Select it with **`-D HP_LED_MODE=2`** — there is no
+`HP_USE_WS2812` flag, despite what this file used to say; the firmware only
+ever tested `HP_LED_MODE`, so that build flag did nothing and the LED stayed
+in PWM mode.
+
+On a **Yolo UNO you need no wiring at all for this**: the board has an
+addressable RGB LED fitted, on `RGB_LED` / GPIO45, which is now the default
+for `HP_PIN_WS2812` on this board. `-D HP_LED_MODE=2` alone lights it.
+
+The old default was GPIO48 — which is D13 / `LED_BUILTIN`, the same pin the
+status heartbeat drives. Two outputs on one pin: the colour frames and the
+blink would have corrupted each other, and the on-board RGB would never have
+lit. A `_Static_assert` now refuses that combination at compile time.
 
 ### LDR
 

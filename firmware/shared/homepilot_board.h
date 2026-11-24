@@ -131,6 +131,31 @@
   #ifndef HP_PIN_WS2812
   #define HP_PIN_WS2812 5
   #endif
+#elif HP_BOARD == HP_BOARD_YOLO_UNO_S3
+  // D2 (GPIO5), D3 (GPIO6), D4 (GPIO7) -- three adjacent white digital
+  // connectors, for a discrete common-cathode RGB LED.
+  //
+  // Careful if one board runs both roles: the sensor node's PIR override in
+  // firmware/sensor_node/platformio.ini also claims D3 (GPIO6). They are
+  // separate firmwares on separate boards by design, so there is no conflict
+  // in the intended setup -- but on a single board, move one of them.
+  #ifndef HP_PIN_LED_R
+  #define HP_PIN_LED_R 5
+  #endif
+  #ifndef HP_PIN_LED_G
+  #define HP_PIN_LED_G 6
+  #endif
+  #ifndef HP_PIN_LED_B
+  #define HP_PIN_LED_B 7
+  #endif
+  // GPIO45, the addressable RGB LED fitted to the Yolo UNO (the variant file
+  // names it RGB_LED). This was 48, which is D13 / LED_BUILTIN -- the same pin
+  // HP_PIN_STATUS_LED drives. Two outputs on one pin: the heartbeat blink and
+  // the colour would have fought each other, and the on-board RGB would never
+  // have lit at all. The static assert below now refuses that combination.
+  #ifndef HP_PIN_WS2812
+  #define HP_PIN_WS2812 45
+  #endif
 #else
   #ifndef HP_PIN_LED_R
   #define HP_PIN_LED_R 5
@@ -167,6 +192,11 @@
 #define HP_FAN_HAS_SPEED_CONTROL 1
 #endif
 
+// Grove fan modules have one signal input and no direction input.
+#ifndef HP_FAN_HAS_DIRECTION
+#define HP_FAN_HAS_DIRECTION 1
+#endif
+
 #if HP_BOARD == HP_BOARD_ESP32
   #ifndef HP_PIN_FAN_PWM
   #define HP_PIN_FAN_PWM 19
@@ -197,6 +227,10 @@
 // ----------------------------------------------------------------- status --
 // On-board LED, used only for liveness: slow blink = connecting, solid = MQTT
 // connected, fast blink = fault. Costs one pin and saves a serial cable.
+#ifndef HP_STATUS_LED_ENABLED
+#define HP_STATUS_LED_ENABLED 1
+#endif
+
 #ifndef HP_PIN_STATUS_LED
   #if HP_BOARD == HP_BOARD_ESP32
   #define HP_PIN_STATUS_LED 2
@@ -329,3 +363,16 @@ _Static_assert(HP_PIN_I2C_SDA != HP_PIN_I2C_SCL, "I2C SDA and SCL must be distin
 _Static_assert(HP_PIN_FAN_PWM != HP_PIN_LED_R && HP_PIN_FAN_PWM != HP_PIN_LED_G &&
                HP_PIN_FAN_PWM != HP_PIN_LED_B, "fan pin collides with an LED pin");
 _Static_assert(HP_PIN_LDR != HP_PIN_PIR, "LDR and PIR pins must be distinct");
+
+// The WS2812 data line only matters in addressable mode, but when it is in use
+// it must not be the pin the status LED blinks on: both are outputs, and the
+// heartbeat would corrupt every colour frame while the colour frames made the
+// heartbeat meaningless. This is exactly what HP_PIN_WS2812=48 did on a Yolo
+// UNO, whose LED_BUILTIN is GPIO48.
+#if HP_LED_MODE == HP_LED_MODE_WS2812 && HP_STATUS_LED_ENABLED
+_Static_assert(HP_PIN_WS2812 != HP_PIN_STATUS_LED,
+               "HP_PIN_WS2812 is the status LED pin; pick another or build with -D HP_STATUS_LED_ENABLED=0");
+_Static_assert(HP_PIN_WS2812 != HP_PIN_LDR && HP_PIN_WS2812 != HP_PIN_PIR &&
+               HP_PIN_WS2812 != HP_PIN_I2C_SDA && HP_PIN_WS2812 != HP_PIN_I2C_SCL,
+               "HP_PIN_WS2812 collides with a sensor pin");
+#endif
