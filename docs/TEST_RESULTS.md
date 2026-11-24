@@ -262,9 +262,10 @@ This is the important half.
 * **No physical hardware has been tested.** Not one ESP32, DHT20, LDR, PIR,
   LCD, RGB LED or fan. The firmware compiles; that is all that is claimed.
 * **No GPIO assignment is verified.** Every pin is a plausible placeholder.
-* **CoreIOT has never connected to a live tenant.** The 50 tests prove the
-  payload shapes and the RPC table against a local broker, not that
-  `app.coreiot.io` accepts them. `verified_against_live_platform` is `false`.
+* **CoreIOT RPC has never been triggered from the platform.** The connection
+  itself is now verified against the live tenant (see "Measured: live CoreIOT"
+  below), but `rpc_received` is `0` — no RuleChain or widget has called
+  `setLightState`. That needs tenant credentials, not a device token.
 * **PhoWhisper has not heard a human.** The model now runs (see below), but
   only on text-to-speech audio. Accuracy on real Vietnamese speech, in a room,
   over a laptop microphone, is still unknown and will be worse.
@@ -272,6 +273,57 @@ This is the important half.
 * **No load, soak or multi-device testing.** One virtual device at a time.
 * **No security testing.** The development posture is anonymous MQTT, no TLS,
   no gateway authentication.
+
+---
+
+## Measured: live CoreIOT
+
+Date: 2026-11-24. Target: `app.coreiot.io`, real tenant, real device access
+token. This is the first time the project has reached the hosted platform; the
+docs previously said it never had, and that was accurate until now.
+
+**HTTPS device API**
+
+| Request | Status |
+|---|---|
+| `POST /api/v1/<token>/telemetry` | 200 |
+| `POST /api/v1/<token>/attributes` | 200 |
+
+A second, earlier token returned **401** on both. A device token is per-device
+and revocable, so a stale one fails closed rather than silently dropping data.
+
+**MQTT, probed directly** (token as username, no password, port 1883):
+
+```
+CONNACK                                   Success
+PUBACK  v1/devices/me/telemetry           3
+PUBACK  v1/devices/me/attributes          4
+PUBACK  v1/devices/me/attributes/request  5
+RX      v1/devices/me/attributes/response/1   {}
+```
+
+The last line is the one that matters: an inbound frame on a subscribed topic
+proves the session is **two-way**. Upload alone would not have shown it.
+
+**The project's own bridge**, gateway container with `COREIOT_ENABLED=true`
+plus the simulator publishing to MQTT:
+
+| Elapsed | `connected` | `telemetry_sent` | `rpc_received` | `last_error` |
+|---|---|---|---|---|
+| 20 s | true | 8 | 0 | null |
+| 40 s | true | 12 | 0 | null |
+| 60 s | true | 16 | 0 | null |
+| 80 s | true | 21 | 0 | null |
+
+Roughly one forwarded telemetry frame every 4 s, matching the simulator's
+publish rate — so the bridge is relaying the MQTT contract, not inventing
+traffic of its own. No reconnects, no errors.
+
+**What this does not cover.** `rpc_received: 0`: nothing on the platform has
+called down into the gateway. The transport is proven in both directions and
+the method table is tested against a local broker, but the two have not been
+joined up end to end. Doing so needs a dashboard widget or RuleChain, which
+needs tenant login.
 
 ---
 

@@ -5,29 +5,46 @@ ThingsBoard **device API** and appears on the platform as a single device.
 
 > ## Verification status — read this first
 >
-> **This integration has never connected to a live CoreIOT tenant.** It was
-> written against the documented ThingsBoard device API and is tested against a
-> local broker (50 tests in `tests/test_coreiot.py`), which proves the payload
-> shapes, the RPC method table and the round-trip behaviour — but *not* that
-> the hosted platform accepts them.
+> **The gateway has reached a live CoreIOT tenant.** Measured 2026-11-24
+> against `app.coreiot.io` with a real device access token:
 >
-> The gateway reports this itself rather than implying success:
+> | Check | Result |
+> |---|---|
+> | `POST /api/v1/<token>/telemetry` (HTTPS) | **200** |
+> | `POST /api/v1/<token>/attributes` (HTTPS) | **200** |
+> | MQTT CONNACK on `app.coreiot.io:1883` | **Success** |
+> | QoS-1 PUBACK for telemetry / attributes | **received** (3 of 3) |
+> | `v1/devices/me/attributes/response/1` inbound frame | **received** — traffic is two-way, not upload-only |
+> | Gateway bridge `connected` | **true** |
+> | Gateway `telemetry_sent` over 80 s | **8 → 12 → 16 → 21**, `last_error: null` |
 >
-> ```bash
-> curl localhost:8000/api/coreiot/status
-> ```
 > ```json
 > {
->   "configured": false,
->   "connected": false,
->   "verified_against_live_platform": false,
->   "note": "No successful CoreIOT connection yet; see docs/COREIOT_SETUP.md"
+>   "configured": true,
+>   "connected": true,
+>   "verified_against_live_platform": true,
+>   "host": "app.coreiot.io",
+>   "port": 1883,
+>   "telemetry_sent": 21,
+>   "rpc_received": 0,
+>   "last_error": null
 > }
 > ```
 >
-> `verified_against_live_platform` flips to `true` only after a real connection
-> succeeds. Until then, treat everything below as a procedure to follow, not a
-> result to report.
+> `verified_against_live_platform` is not a constant — it is
+> `self._ever_connected` (`gateway/homepilot_gateway/coreiot/client.py:90`), so
+> it can only be `true` because a real broker accepted the connection.
+>
+> **Still unverified: RPC down from the platform.** `rpc_received` is `0`. The
+> inbound *path* is proven by the attributes response above, and the method
+> table is tested against a local broker, but no CoreIOT RuleChain or widget
+> has actually called `setLightState` — triggering one needs tenant
+> credentials, not a device token. Do that with the widget below and
+> `rpc_received` will climb.
+>
+> One device token is **not** tenant access. It can publish telemetry and
+> attributes for its own device and nothing else; it cannot read the tenant,
+> create dashboards, or call RPC.
 >
 > **Dashboard and RuleChain JSON are deliberately not included.** Importable
 > dashboard and rule-chain formats are version-specific, and inventing one that
@@ -69,8 +86,8 @@ Restart the gateway and check:
 curl -s localhost:8000/api/coreiot/status | python3 -m json.tool
 ```
 
-`connected: true` and `verified_against_live_platform: true` mean it worked.
-If not, `last_error` carries the reason.
+`connected: true` and `verified_against_live_platform: true` mean it worked;
+that is the state measured above. If not, `last_error` carries the reason.
 
 ### Authentication note
 

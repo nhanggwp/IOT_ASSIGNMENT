@@ -169,7 +169,9 @@ not been downloaded or run here; the `stt` extra pulls several gigabytes.
 
 ### T13 — CoreIOT platform
 
-**Tier: T3.**
+**Tier: T2.** Promoted from T3 on 2026-11-24: the gateway has now connected to
+the live `app.coreiot.io` tenant, so "never run against the thing it targets"
+no longer applies.
 
 ThingsBoard device API: telemetry, attributes and an RPC request/response
 round trip. The RPC method table is **closed** — an unknown method is refused
@@ -180,9 +182,15 @@ guessed.
 `eval`, `exec` and `__init__` are all refused), parameter coercion across the
 shapes ThingsBoard widgets send, provenance (`issued_by == "coreiot"`), and
 that `handle_rpc` never raises.
-*Not verified:* **anything against a live CoreIOT tenant.**
-`verified_against_live_platform` is `false` and the gateway says so. See
-`docs/COREIOT_SETUP.md`.
+*Also verified, against the live platform:* MQTT CONNACK Success on
+`app.coreiot.io:1883`, QoS-1 PUBACKs for telemetry and attributes, an inbound
+`v1/devices/me/attributes/response/1` frame (traffic is two-way), HTTPS
+telemetry and attributes both 200, and the gateway's own bridge forwarding 21
+telemetry frames in 80 s with `last_error: null`. Numbers in
+`docs/TEST_RESULTS.md`.
+*Not verified:* **platform-to-gateway RPC.** `rpc_received` is `0` — no
+RuleChain or widget has called a method, which needs tenant credentials rather
+than a device token. See `docs/COREIOT_SETUP.md`.
 
 ---
 
@@ -232,6 +240,6 @@ Vietnamese through the assistant — which routes through the confirmation gate.
 | T10 Dashboard | Yes | T2 | — (no hardware dependency) |
 | T11 LLM | Yes | T2 + live call | — |
 | T12 Vietnamese STT | Yes | T3 | Model download; real speech |
-| T13 CoreIOT | Yes | T3 | A live tenant |
+| T13 CoreIOT | Yes | **T2** | Platform-initiated RPC (needs tenant login) |
 | N01 Anomaly detection | Yes | T2 (synthetic) | Real fault data |
 | N02 Automation | Yes | T2 | — |

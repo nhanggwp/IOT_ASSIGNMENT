@@ -37,13 +37,14 @@ a real ESP32 changes the device, not one line of backend logic.
 | Tests | **295 passing**, 0 failing |
 | Firmware | Compiles for **8 board/peripheral combinations** |
 | Hardware | **None connected.** Every GPIO is an unverified placeholder. |
-| CoreIOT | Implemented, **never run against a live tenant** |
+| CoreIOT | **Live tenant reached.** MQTT CONNACK + QoS-1 PUBACKs, HTTPS telemetry 200, bridge forwarded 21 frames in 80 s. Platform-to-gateway RPC still untriggered |
 | PhoWhisper | Run: mean WER **0.125** on 8 commands (synthetic TTS, never a human voice). Best of four models measured — medium, wav2vec2 and whisper-large-v3-turbo all scored worse |
 | DeepSeek | Verified with a **real API call** |
 
 `docs/TECHNOLOGY_COVERAGE.md` states the verification tier of every requirement.
-Nothing in this project is currently verified on physical hardware, and the
-documentation says so everywhere it matters.
+No part of this project is verified on physical hardware yet, and the
+documentation says so everywhere it matters. CoreIOT is the exception: that
+one is now measured against the live platform, not asserted.
 
 ---
 
