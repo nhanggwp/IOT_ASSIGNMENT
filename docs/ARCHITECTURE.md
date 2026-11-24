@@ -26,7 +26,7 @@ backend never had privileged knowledge of the device to begin with.
 │ ESP32 sensor │        │ ESP32         │     MOCK_MODE=false
 │ node         │        │ controller    │
 └──────┬───────┘        └───────┬───────┘
-       │   ESP-NOW (peer-to-peer fallback)    
+       │   ESP-NOW (sensor frames -> local rules R1-R4, state replies <-)
        └────────────┬───────────┘
                     │
               Wi-Fi │ MQTT (QoS 1)
