@@ -12,7 +12,7 @@
 > `platformio.ini`.
 >
 > ```ini
-> build_flags = -D HP_PIN_LED_R=18 -D HP_PIN_FAN_PWM=15
+> build_flags = -D HP_PIN_LED_R=18 -D HP_PIN_FAN_PWM=17
 > ```
 >
 > The firmware refuses to compile a pin map that lands on a bus that would
@@ -43,26 +43,38 @@ cd firmware/controller_node && pio run -e yolo_uno_s3
 
 ### Sensor node
 
-| Peripheral | Signal | YoloUNO S3 / generic S3 | Classic ESP32 |
-|---|---|---|---|
-| DHT20 (I²C, addr `0x38`) | SDA | `11` / `8` | `21` |
-| | SCL | `12` / `9` | `22` |
-| LDR (light) | analog in | `4` | `34` |
-| PIR (motion) | digital in | `13` | `27` |
-| Status LED | digital out | `21` | `2` |
+| Peripheral | Signal | YoloUNO S3 | Yolo label | Generic S3 | Classic ESP32 |
+|---|---|---|---|---|---|
+| DHT20 (I²C, addr `0x38`) | SDA | `11` | **A4** | `8` | `21` |
+| | SCL | `12` | **A5** | `9` | `22` |
+| LDR (light) | analog in | `4` | **A3** | `4` | `34` |
+| PIR (motion) | digital in | `8` | **D5** | `13` | `27` |
+| Status LED | digital out | `48` | **D13**, `LED_BUILTIN` | `21` | `2` |
 
 ### Controller node
 
-| Peripheral | Signal | YoloUNO S3 / generic S3 | Classic ESP32 |
-|---|---|---|---|
-| RGB LED | R | `5` | `25` |
-| | G | `6` | `26` |
-| | B | `7` | `33` |
-| WS2812 (alternative) | data | `48` | `5` |
-| Fan **driver input** | PWM | `15` | `19` |
-| | DIR / enable | `16` | `18` |
-| LCD 16×2 via PCF8574 | SDA / SCL | same I²C bus as above | same |
-| Status LED | digital out | `21` | `2` |
+| Peripheral | Signal | YoloUNO S3 | Yolo label | Generic S3 | Classic ESP32 |
+|---|---|---|---|---|---|
+| RGB LED | R | `5` | **D2** | `5` | `25` |
+| | G | `6` | **D3** | `6` | `26` |
+| | B | `7` | **D4** | `7` | `33` |
+| WS2812 (alternative) | data | `45` | **`RGB_LED`**, on-board | `48` | `5` |
+| Fan **driver input** | PWM | `9` | **D6** | `15` | `19` |
+| | DIR / enable | `10` | **D7** | `16` | `18` |
+| LCD 16×2 via PCF8574 | SDA / SCL | same I²C bus as above | **A4 / A5** | same | same |
+| Status LED | digital out | `48` | **D13**, `LED_BUILTIN` | `21` | `2` |
+
+The YoloUNO column is not guesswork: every number is a GPIO that OhStem's own
+Arduino variant file names, so it reaches a header or a connector. Source, read
+from the raw file rather than a rendered page:
+`AITT-VN/ohstem_arduino_board` → `ohstem_esp32-3.1.3/variants/yolo_uno/pins_arduino.h`.
+`homepilot_board.h` refuses to compile a YoloUNO pin that is not in that file.
+
+What is still **not** verified: which peripheral you actually plug into which
+connector, and whether any of this works on a powered board. The table is a
+set of defaults on real pins, not a reading of your wiring.
+
+The generic-S3 and classic-ESP32 columns remain unverified placeholders.
 
 Both nodes share the I²C bus pins: the DHT20 sits at `0x38` and the LCD
 backpack at `0x27` or `0x3F` (the driver probes both).
@@ -81,8 +93,8 @@ motor straight to a GPIO destroys the pin, and usually the chip with it.
 Use a driver stage:
 
 ```
-ESP32 GPIO15 ──► IN1 ┐
-ESP32 GPIO16 ──► IN2 ├── L298N / DRV8871 / MOSFET module
+ESP32 GPIO9  ──► IN1 ┐   (YoloUNO D6)
+ESP32 GPIO10 ──► IN2 ├── L298N / DRV8871 / MOSFET module   (YoloUNO D7)
                      │        │
      5–12 V supply ──┘        ├──► fan +
      supply GND ──────────────┴──► fan −

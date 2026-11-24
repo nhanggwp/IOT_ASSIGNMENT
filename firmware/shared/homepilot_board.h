@@ -1,9 +1,20 @@
 // Board profile and GPIO map.
 //
 // ============================== READ THIS FIRST ==============================
-// EVERY PIN NUMBER BELOW IS A PLACEHOLDER AND HAS NOT BEEN VERIFIED AGAINST
-// REAL HARDWARE. They were chosen to be plausible and non-conflicting for each
-// board family, not read off a schematic. Before the first flash:
+// WHAT IS AND IS NOT VERIFIED, as of this commit:
+//
+//   HP_BOARD 1 (Yolo UNO): every pin here is a GPIO that OhStem's own Arduino
+//     variant file gives a name to, so it exists on a header or connector.
+//     The I2C pair is fixed by the board and is confirmed. WHICH peripheral
+//     you plug into WHICH named pin is still your choice -- the assignments
+//     below are defaults, not a reading of your wiring.
+//
+//   HP_BOARD 2 and 3 (generic S3, classic ESP32): still unverified
+//     placeholders, chosen to be plausible and non-conflicting. Not read off
+//     any schematic.
+//
+// No pin here has been confirmed against a powered board. Before the first
+// flash:
 //
 //   1. Identify the board (see HP_BOARD below).
 //   2. Check each pin against the board's silkscreen / schematic.
@@ -76,6 +87,17 @@
   #endif
   #ifndef HP_PIN_PIR
   #define HP_PIN_PIR 27
+  #endif
+#elif HP_BOARD == HP_BOARD_YOLO_UNO_S3
+  // LDR on A3 (GPIO4): ADC1, and A3 is on a yellow analog connector.
+  #ifndef HP_PIN_LDR
+  #define HP_PIN_LDR 4
+  #endif
+  // PIR on D5 (GPIO8). The old value was 13, which the variant file calls A6:
+  // a named pin, but the headers on the board photo stop at A5, so nothing
+  // would have been connected to it.
+  #ifndef HP_PIN_PIR
+  #define HP_PIN_PIR 8
   #endif
 #else
   #ifndef HP_PIN_LDR
@@ -152,6 +174,17 @@
   #ifndef HP_PIN_FAN_DIR
   #define HP_PIN_FAN_DIR 18
   #endif
+#elif HP_BOARD == HP_BOARD_YOLO_UNO_S3
+  // D6 (GPIO9) and D7 (GPIO10), both on white digital connectors.
+  // These were 15 and 16, which are not broken out on a Yolo UNO: the variant
+  // file gives them no Arduino name, so there is no header or connector to
+  // plug a driver into. The fan simply would not have run.
+  #ifndef HP_PIN_FAN_PWM
+  #define HP_PIN_FAN_PWM 9
+  #endif
+  #ifndef HP_PIN_FAN_DIR
+  #define HP_PIN_FAN_DIR 10
+  #endif
 #else
   #ifndef HP_PIN_FAN_PWM
   #define HP_PIN_FAN_PWM 15
@@ -167,6 +200,11 @@
 #ifndef HP_PIN_STATUS_LED
   #if HP_BOARD == HP_BOARD_ESP32
   #define HP_PIN_STATUS_LED 2
+  #elif HP_BOARD == HP_BOARD_YOLO_UNO_S3
+  // D13 (GPIO48) -- the variant file marks it LED_BUILTIN, so this is the
+  // LED actually fitted to the board. The old 21 is D10, a free header pin
+  // that lights nothing unless you wire an LED to it.
+  #define HP_PIN_STATUS_LED 48
   #else
   #define HP_PIN_STATUS_LED 21
   #endif
@@ -221,6 +259,50 @@
   // The LDR must be on ADC1 (GPIO1-10): ADC2 does not work with Wi-Fi up.
   _Static_assert(HP_PIN_LDR >= 1 && HP_PIN_LDR <= 10,
                  "HP_PIN_LDR must be GPIO1-10 (ADC1) -- ADC2 is unusable while Wi-Fi is active");
+
+#endif
+
+#if HP_BOARD == HP_BOARD_YOLO_UNO_S3
+
+  // A pin with no Arduino name on this board is not brought out to any header
+  // or connector, so nothing can be plugged into it. Wiring to one is not
+  // dangerous -- it just silently does nothing, which is the worst kind of
+  // hardware bug to chase. The set below is every GPIO named in OhStem's own
+  // variant file for yolo_uno:
+  //
+  //   D0=44 D1=43 D2=5  D3=6  D4=7  D5=8  D6=9  D7=10
+  //   D8=17 D9=18 D10=21 D11=38 D12=47 D13=48 (LED_BUILTIN)
+  //   A0=1  A1=2  A2=3  A3=4  A4=11 (SDA) A5=12 (SCL) A6=13 A7=14
+  //   RGB_LED=45
+  //
+  // Source, read from the raw file rather than a rendered page:
+  // github.com/AITT-VN/ohstem_arduino_board
+  //   -> ohstem_esp32-3.1.3/variants/yolo_uno/pins_arduino.h
+  //
+  // Caveat: A6 and A7 are named in that file but do not appear on the header
+  // silkscreen, which stops at A5. Treat them as unavailable until you have
+  // confirmed otherwise on the board in front of you.
+  #define HP_YOLO_PIN_NAMED(p) ( \
+      (p)==44||(p)==43||(p)==5 ||(p)==6 ||(p)==7 ||(p)==8 ||(p)==9 ||(p)==10|| \
+      (p)==17||(p)==18||(p)==21||(p)==38||(p)==47||(p)==48|| \
+      (p)==1 ||(p)==2 ||(p)==3 ||(p)==4 ||(p)==11||(p)==12||(p)==13||(p)==14|| \
+      (p)==45)
+
+  _Static_assert(HP_YOLO_PIN_NAMED(HP_PIN_LED_R),     "HP_PIN_LED_R is not brought out on a Yolo UNO");
+  _Static_assert(HP_YOLO_PIN_NAMED(HP_PIN_LED_G),     "HP_PIN_LED_G is not brought out on a Yolo UNO");
+  _Static_assert(HP_YOLO_PIN_NAMED(HP_PIN_LED_B),     "HP_PIN_LED_B is not brought out on a Yolo UNO");
+  _Static_assert(HP_YOLO_PIN_NAMED(HP_PIN_FAN_PWM),   "HP_PIN_FAN_PWM is not brought out on a Yolo UNO");
+  _Static_assert(HP_YOLO_PIN_NAMED(HP_PIN_FAN_DIR),   "HP_PIN_FAN_DIR is not brought out on a Yolo UNO");
+  _Static_assert(HP_YOLO_PIN_NAMED(HP_PIN_LDR),       "HP_PIN_LDR is not brought out on a Yolo UNO");
+  _Static_assert(HP_YOLO_PIN_NAMED(HP_PIN_PIR),       "HP_PIN_PIR is not brought out on a Yolo UNO");
+  _Static_assert(HP_YOLO_PIN_NAMED(HP_PIN_I2C_SDA),   "HP_PIN_I2C_SDA is not brought out on a Yolo UNO");
+  _Static_assert(HP_YOLO_PIN_NAMED(HP_PIN_I2C_SCL),   "HP_PIN_I2C_SCL is not brought out on a Yolo UNO");
+  _Static_assert(HP_YOLO_PIN_NAMED(HP_PIN_STATUS_LED),"HP_PIN_STATUS_LED is not brought out on a Yolo UNO");
+
+  // The I2C bus is fixed in hardware on this board: the red I2C connectors go
+  // to A4/A5. Moving it means not using those connectors.
+  _Static_assert(HP_PIN_I2C_SDA == 11 && HP_PIN_I2C_SCL == 12,
+                 "Yolo UNO I2C is A4=GPIO11 (SDA) / A5=GPIO12 (SCL); the red I2C connectors are wired to these");
 
 #elif HP_BOARD == HP_BOARD_ESP32
 
