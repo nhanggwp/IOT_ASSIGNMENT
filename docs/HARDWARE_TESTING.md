@@ -234,17 +234,27 @@ controller evaluates four local rules and answers each frame with a
 
 | Rule | Condition | Action | Only if |
 |---|---|---|---|
-| R1 | motion **and** `light_raw < 500` | light on | no command holds the light |
-| R2 | no motion for 60 s | light off | **R1** turned it on |
-| R3 | temperature `> 30 °C` | fan on | no command holds the fan |
-| R4 | temperature `< 28 °C` | fan off | **R3** turned it on |
+| R1 | motion **and** `light_raw < 500` | light on | no person holds the light |
+| R2 | no motion for 60 s | light off | R1 **or an automation** turned it on |
+| R3 | temperature `> 30 °C` | fan on | no person holds the fan |
+| R4 | temperature `< 28 °C` | fan off | R3 **or an automation** turned it on |
 
 Thresholds match the CoreIOT RuleChain and are build flags
 (`HP_RULE_DARK_RAW`, `HP_RULE_HOT_C`, `HP_RULE_COOL_C`, `HP_RULE_LIGHT_IDLE_MS`,
-`HP_RULE_MANUAL_HOLD_MS`). Any MQTT command (dashboard, LLM, gateway
-automation, CoreIOT RPC) or `/light` `/fan` call **holds** that actuator for
-5 min, during which the rules leave it alone. `HP_LOCAL_RULES_MODE=1` restores
-the old behaviour of running the rules only while MQTT is down.
+`HP_RULE_MANUAL_HOLD_MS`). `HP_LOCAL_RULES_MODE=1` restores the old behaviour
+of running the rules only while MQTT is down.
+
+Who moved an actuator last decides what the rules may do, read from the
+command's `issued_by`:
+
+| Command from | `/status` owner | Rules |
+|---|---|---|
+| a person: dashboard / voice (`user`), assistant (`llm`), this node's `/light` `/fan` | `remote` / `http` | **hands off for 5 min** |
+| an automation: gateway rules (`automation`), CoreIOT RuleChain or switch (`coreiot`) | `automation` | may switch it **off** (R2, R4) |
+
+The second row exists because the RuleChain sends "light on" on every dark,
+moving sample and never sends "light off". Held like a person's command, that
+kept the light on forever.
 
 Checks, both serial monitors open:
 
@@ -263,6 +273,8 @@ Checks, both serial monitors open:
 - [ ] Turn the light off from the dashboard while waving at the PIR: it
       **stays off** (`light_owner: remote` in `/status`). `GET /rules?release=1`
       hands it back to the rules at once.
+- [ ] With CoreIOT connected, let the RuleChain light the LED (`light_owner:
+      automation`), then stay still for 60 s: R2 still switches it off.
 - [ ] `GET /rules?enabled=0`, wave: nothing happens. `GET /rules?enabled=1`,
       wave: light on. A clean before/after for the demo video.
 - [x] **Stop the broker / gateway.** R1–R4 keep working: this is the part that

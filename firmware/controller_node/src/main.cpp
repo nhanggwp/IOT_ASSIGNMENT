@@ -93,14 +93,26 @@ static constexpr const char* FIRMWARE_VERSION = "controller-0.4.0";
 #endif
 
 // Who last moved an actuator. This is what keeps the local rules from fighting
-// the gateway, CoreIOT or a person: a command from any of them takes the
-// actuator for HP_RULE_MANUAL_HOLD_MS, and a rule only ever turns OFF what a
-// rule turned on -- it never switches off a light somebody asked for.
+// a person or the rest of the system. Commands split by the `issued_by` they
+// carry:
+//
+//   a person (user, llm, this node's web page)  -> HELD for HP_RULE_MANUAL_HOLD_MS;
+//                                                  the rules do not touch it
+//   another automation (automation, coreiot)    -> AUTO; the rules may switch
+//                                                  it off, like their own
+//
+// The second class matters because the CoreIOT RuleChain sends "light on" on
+// every dark-and-moving sample and never sends "light off". Treated as a
+// person, that held the light forever and R2 could never put it out.
+// "coreiot" includes a CoreIOT dashboard switch, which cannot be told apart
+// from a RuleChain RPC -- and a dashboard "off" is overridden by the RuleChain
+// within one telemetry period anyway, so nothing is lost.
 enum Owner : uint8_t {
   OWNER_NONE = 0,
   OWNER_RULE = 1,
-  OWNER_REMOTE = 2,  // an MQTT command: dashboard, LLM, gateway automation, CoreIOT RPC
+  OWNER_REMOTE = 2,  // an MQTT command from a person: dashboard, LLM, voice
   OWNER_HTTP = 3,    // this node's own web page
+  OWNER_AUTO = 4,    // an MQTT command from gateway automation or CoreIOT
 };
 
 static const char* ownerName(uint8_t o) {
@@ -108,8 +120,24 @@ static const char* ownerName(uint8_t o) {
     case OWNER_RULE:   return "rule";
     case OWNER_REMOTE: return "remote";
     case OWNER_HTTP:   return "http";
+    case OWNER_AUTO:   return "automation";
     default:           return "none";
   }
+}
+
+// Maps a command's issued_by to an owner. Anything unrecognised -- including a
+// command with no issued_by -- is treated as a person, the safe side.
+static uint8_t ownerForOrigin(const char* issuedBy) {
+  if (issuedBy != nullptr &&
+      (strcmp(issuedBy, "automation") == 0 || strcmp(issuedBy, "coreiot") == 0)) {
+    return OWNER_AUTO;
+  }
+  return OWNER_REMOTE;
+}
+
+// What the rules may switch OFF: their own work, and another automation's.
+static bool rulesMaySwitchOff(uint8_t owner) {
+  return owner == OWNER_RULE || owner == OWNER_AUTO;
 }
 
 struct Ownership {
@@ -418,13 +446,15 @@ static void handleCommand(const uint8_t* payload, unsigned int len) {
   Serial.printf("[cmd] %s %s -> %s%s%s\n", cmd.action.c_str(), cmd.commandId.c_str(),
                 status, error ? ": " : "", error ? error : "");
 
-  // A command that moved the light or fan takes it away from the local rules
-  // for a while -- whoever spoke last wins, and the rules do not fight them.
+  // A command that moved the light or fan records who moved it: a person's
+  // command holds it against the local rules, another automation's does not
+  // (see Owner above).
   if (strcmp(status, ACK_APPLIED) == 0) {
+    const uint8_t owner = ownerForOrigin(cmd.doc["issued_by"] | "");
     if (cmd.action == ACTION_SET_LIGHT) {
-      g_lightOwner = {OWNER_REMOTE, millis()};
+      g_lightOwner = {owner, millis()};
     } else if (cmd.action == ACTION_SET_FAN) {
-      g_fanOwner = {OWNER_REMOTE, millis()};
+      g_fanOwner = {owner, millis()};
     }
   }
 
@@ -927,10 +957,10 @@ static void task_http(void* arg) {
 // trip), and at least once a second so the idle-off timer still runs when the
 // sensor goes quiet. Four rules, in two pairs:
 //
-//   R1 motion + dark            -> light on    (unless someone else holds it)
-//   R2 no motion for IDLE_MS    -> light off   (only if R1 turned it on)
-//   R3 temperature > HOT_C      -> fan on      (unless someone else holds it)
-//   R4 temperature < COOL_C     -> fan off     (only if R3 turned it on)
+//   R1 motion + dark            -> light on    (unless a person holds it)
+//   R2 no motion for IDLE_MS    -> light off   (only if R1 or an automation turned it on)
+//   R3 temperature > HOT_C      -> fan on      (unless a person holds it)
+//   R4 temperature < COOL_C     -> fan off     (only if R3 or an automation turned it on)
 //
 // The gap between HOT_C and COOL_C is hysteresis: a room sitting at 30.0 C
 // would otherwise flick the fan on and off with every DHT20 read.
@@ -1010,7 +1040,7 @@ static void task_rules(void* arg) {
         Serial.printf("[rules] R1 motion + dark (light_raw=%d < %d) -> light ON\n", lightRaw,
                       HP_RULE_DARK_RAW);
         changed = true;
-      } else if (g_light.on && g_lightOwner.owner == OWNER_RULE && !motion &&
+      } else if (g_light.on && rulesMaySwitchOff(g_lightOwner.owner) && !motion &&
                  (now - lastMotion) >= HP_RULE_LIGHT_IDLE_MS) {
         g_light.on = false;
         applyLight();
@@ -1031,7 +1061,7 @@ static void task_rules(void* arg) {
           ruleFired(espnow::RULE_HOT_FAN_ON, now);
           Serial.printf("[rules] R3 %.1f C > %.1f C -> fan ON\n", tempC, (double)HP_RULE_HOT_C);
           changed = true;
-        } else if (g_fan.on && g_fanOwner.owner == OWNER_RULE && tempC < HP_RULE_COOL_C) {
+        } else if (g_fan.on && rulesMaySwitchOff(g_fanOwner.owner) && tempC < HP_RULE_COOL_C) {
           g_fan.on = false;
           g_fan.speed = 0;
           applyFan();
