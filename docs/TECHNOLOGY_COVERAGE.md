@@ -83,9 +83,11 @@ echoes the sensor's seq, so the sensor logs the round-trip time and delivery
 ratio. Both sides learn each other's MAC from the first frame and switch from
 broadcast to unicast.
 
-Rules never fight the rest of the system: an MQTT command or a local `/light`
-`/fan` call holds that actuator for 5 min, and a rule only switches off what a
-rule switched on. Rule-driven changes are published as retained state, so the
+Rules never fight a person: a command whose `issued_by` is `user` or `llm`,
+or a local `/light` `/fan` call, holds that actuator for 5 min. A command from
+another automation (`automation`, `coreiot`) does not hold it, and the rules
+may switch off what an automation or a rule switched on -- otherwise the
+CoreIOT RuleChain, which only ever turns the light on, kept it lit for good. Rule-driven changes are published as retained state, so the
 dashboard and CoreIOT see them. Runtime switch: `GET /rules?enabled=0|1`.
 
 *Replaces:* a one-way mirror that memcpy'd `SensorSample` (including
@@ -281,6 +283,26 @@ forest-only ROC-AUC:  0.94
 Flatline recall of 0.56 is reported rather than tuned away. It started at 0.00
 — a frozen reading is perfectly normal to a point-wise model — and run-length
 features brought it to 0.56. Real sensor faults will not look like these.
+
+**This is course code T09** (AI on the local gateway: analyse, detect, *send
+the result to the server*). The third part was missing: `publish_anomaly`
+existed on the CoreIOT client and nothing called it. Now every anomaly is sent
+to CoreIOT as telemetry (`anomaly`, `anomaly_score`, `anomaly_reason`,
+`anomaly_severity`), followed by exactly one `anomaly=false` when the device's
+readings return to normal, so the server's alert clears.
+`/api/telemetry/stats` counts what was sent (`anomaly_results_sent_to_coreiot`).
+
+The model is also no longer optional on a fresh clone: `ai/models/` ships
+empty, and the gateway used to start with the detector off and one log line to
+say so. It now trains a synthetic-data model on first boot (~3 s) when the file
+is absent, and leaves an existing file that fails to load alone for a human.
+Retrain on real history with `python -m homepilot_ai.anomaly.train --from-db
+data/homepilot.db` once the devices have run for a while.
+
+*Verified (T2):* `tests/test_gateway_ai_to_coreiot.py` — what is sent, the
+single clear, per-device tracking, a CoreIOT failure not breaking ingest, the
+ThingsBoard payload shape, and first-boot training. *Not verified:* the values
+arriving on the real CoreIOT server.
 
 ### N02 — Automation rules
 

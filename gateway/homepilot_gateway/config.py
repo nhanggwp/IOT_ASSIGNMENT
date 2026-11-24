@@ -85,6 +85,10 @@ class Settings(BaseSettings):
     anomaly_model_path: Path = REPO_ROOT / "ai" / "models" / "anomaly_iforest.joblib"
     anomaly_min_samples: int = 20
     anomaly_publish_events: bool = True
+    #: Train a synthetic-data model at startup when none exists. Without it a
+    #: fresh clone runs with the detector switched off and only a log line to
+    #: say so. Retrain on real history with `train --from-db` later.
+    anomaly_auto_train: bool = True
 
     # --------------------------------------------------------------- coreiot --
     coreiot_enabled: bool = False

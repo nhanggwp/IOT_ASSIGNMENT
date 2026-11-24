@@ -121,6 +121,20 @@ def train(
     }
 
 
+def train_synthetic_to(out: Path, *, days: float = 7.0, seed: int = DEFAULT_SEED) -> dict[str, Any]:
+    """Train on synthetic data and write the artefact to ``out``; returns its meta.
+
+    What the gateway calls on first boot when no model file exists, so a fresh
+    clone has a working detector instead of one that is silently switched off.
+    Retrain on the gateway's own history with ``--from-db`` once there is some.
+    """
+    samples, _ = generate(GeneratorConfig(days=days, seed=seed))
+    bundle = train(samples, seed=seed, source=f"synthetic:{days}d (auto, first boot)")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(bundle, out)
+    return dict(bundle["meta"])
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Train the HomePilot anomaly detector")
     ap.add_argument("--from-db", type=Path, help="train on telemetry in a gateway SQLite file")

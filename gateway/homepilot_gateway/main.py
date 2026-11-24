@@ -101,6 +101,24 @@ async def _build_services(app: FastAPI, settings: Settings) -> None:
         from homepilot_ai.anomaly import AnomalyDetector
 
         detector = AnomalyDetector(model_path=settings.anomaly_model_path)
+        if (
+            not detector.ready
+            and settings.anomaly_auto_train
+            and not settings.anomaly_model_path.exists()
+        ):
+            # Only when the file is absent: an existing file that failed to
+            # load (wrong format, wrong features) is left for a human to look
+            # at rather than silently overwritten.
+            from homepilot_ai.anomaly.train import train_synthetic_to
+
+            log.info("anomaly: no model yet -- training one on synthetic data")
+            try:
+                meta = await asyncio.to_thread(train_synthetic_to, settings.anomaly_model_path)
+                log.info("anomaly: trained on %s samples -> %s",
+                         meta.get("n_samples"), settings.anomaly_model_path)
+                detector.load(settings.anomaly_model_path)
+            except Exception:
+                log.exception("anomaly: automatic training failed")
         if not detector.ready:
             log.warning(
                 "anomaly detection enabled but no usable model at %s -- "

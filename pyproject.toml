@@ -28,6 +28,9 @@ dev = [
     "pytest-asyncio>=0.23",
     "pytest-cov>=5.0",
     "ruff>=0.5",
+    # The integration tests and scripts/dev_broker.py start an in-process
+    # broker; without this a fresh `pip install -e ".[dev]"` cannot run them.
+    "amqtt>=0.11",
 ]
 stt = [
     "transformers>=4.44",

@@ -150,6 +150,16 @@ would be rejected or stored as an opaque string. Missing metrics are **omitted
 rather than sent as null**, so a half-broken sensor does not overwrite good
 history with blanks.
 
+The gateway's anomaly detector (course T09) reports on the same topic, once
+per anomalous sample and once more when readings return to normal:
+
+```json
+{ "ts": 1764000000000,
+  "values": { "anomaly": true, "anomaly_score": -0.21,
+              "anomaly_reason": "cảm biến đứng yên: 7 mẫu liên tiếp không đổi",
+              "anomaly_severity": "critical" } }
+```
+
 ---
 
 ## 4. RPC methods
@@ -211,6 +221,13 @@ flows. From there:
 If you prefer one generic widget, use `setValue` and set the RPC params to
 `{"target": "fan", "value": true}` — remembering that a bare boolean is
 refused on purpose.
+
+**Gateway AI result (T09)** — a *Cards → Value card* (or *Alarm widget* fed by
+a RuleChain alarm on `anomaly == true`) showing `anomaly` and
+`anomaly_reason`, plus `anomaly_score` on the time-series chart. To produce
+one on demand, unplug the DHT20 or hold a reading constant: the detector flags
+a stuck sensor after 6 identical readings in a row, once its rolling window
+has warmed up.
 
 **State readback** — a widget that needs an initial value calls `getValue`,
 which returns `{"success": true, "light": {...}, "fan": {...}, "online": ...}`.
