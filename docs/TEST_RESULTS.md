@@ -1,7 +1,7 @@
 # Test results
 
 ```
-295 passed in 466.35s (0:07:46)
+300 passed, 1 skipped in 410.86s (0:06:50)
 ```
 
 Run with `pytest -q` on macOS 14 (Darwin 24.6.0), Python 3.13, against a real
@@ -10,14 +10,14 @@ in-process `amqtt` broker. No failures, no errors, no warnings.
 | File | Tests | Covers |
 |---|---:|---|
 | `test_coreiot.py` | 50 | ThingsBoard RPC table, parameter coercion, provenance, honesty on failure |
-| `test_contracts.py` | 47 | Envelope, every message type, validation ranges, round-trips |
+| `test_contracts.py` | 52 | Envelope, every message type, validation ranges, round-trips |
 | `test_ml.py` | 43 | Anomaly detection: plausibility rules, forest, measured recall |
 | `test_llm.py` | 37 | DeepSeek tool loop, confirmation gate, round budget, provider errors |
 | `test_automation.py` | 30 | Condition DSL, edge triggering, three-valued evaluation |
 | `test_stt.py` | 30 | Upload limits, formats, deletion of audio, unavailable path, ffmpeg-free WAV decoding |
 | `test_api.py` | 24 | REST surface, 202-on-unacknowledged, audit trail |
 | `test_websocket.py` | 12 | Snapshot, fan-out, disconnect isolation, slow-consumer drop |
-| `test_mqtt_integration.py` | 12 | QoS 1, retained state, wildcards, Last Will |
+| `test_mqtt_integration.py` | 13 | QoS 1, retained state, wildcards, Last Will |
 | `test_frontend_contract.py` | 7 | Dashboard constants against the real backend |
 | `test_e2e.py` | 3 | The 10-step end-to-end flow, plus two honesty cases |
 
@@ -314,13 +314,22 @@ is the right pin and the PIR is genuinely asserting**. The pull-down is kept:
 it turns a disconnected sensor into `false` instead of a permanent false
 positive, and stops the RISING interrupt firing on noise.
 
+**One LDR dropout in a 6.5-minute run.** At `seq=78` the health flag went to
+`ldr: fault` for a single sample and returned to `ok`, with `light_raw` either
+side of it steady around 3590. The flag fires only when the ADC median pins to
+a rail (`<= 1` or `>= 4094`), and it is a median of several samples, so a lone
+noise spike should not reach it -- a momentary open circuit will. The most
+likely cause is a Grove connector not fully seated. Worth reseating before a
+long run, and worth watching: if it recurs at a steady rate it is the divider,
+not the connector.
+
 *Still open:* whether `motion` ever returns to `false`. That needs the room
 empty for longer than the module's retrigger delay, which is a physical test
 nobody has run yet.
 
 ### Bugs that only real hardware found
 
-The 295 tests did not catch any of these, because all four need a device that
+The 300 tests did not catch any of these, because all four need a device that
 is not the simulator.
 
 | # | Bug | Consequence |
@@ -405,7 +414,7 @@ needs tenant login.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                      # all 295
+pytest -q                      # all 301 (300 pass, 1 skipped)
 pytest -q tests/test_e2e.py -s # the end-to-end flow, with its printout
 pytest -q tests/test_ml.py -s  # the measured anomaly numbers
 

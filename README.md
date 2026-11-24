@@ -34,7 +34,7 @@ a real ESP32 changes the device, not one line of backend logic.
 
 | | |
 |---|---|
-| Tests | **295 passing**, 0 failing |
+| Tests | **300 passing**, 1 skipped, 0 failing |
 | Firmware | Compiles for **8 board/peripheral combinations** |
 | Hardware | **Sensor node runs on a real Yolo UNO.** DHT20, LDR and PIR all report `ok` with live values. Actuator pins still unverified |
 | CoreIOT | **Live tenant, end to end.** Dashboard shows the real board's readings; platform RPC reaches the gateway (`rpc_received` 3) |
@@ -44,7 +44,7 @@ a real ESP32 changes the device, not one line of backend logic.
 `docs/TECHNOLOGY_COVERAGE.md` states the verification tier of every requirement.
 The sensor path and CoreIOT are measured, not asserted. Everything
 actuator-side is still unrun, and the documentation says so everywhere it
-matters. Real hardware found four bugs the 295 tests could not — they are
+matters. Real hardware found four bugs the 300 tests could not — they are
 listed in `docs/TEST_RESULTS.md`.
 
 ---
@@ -149,7 +149,7 @@ dashboard falls back to its text box.
 ## Tests
 
 ```bash
-pytest -q                      # 295 tests
+pytest -q                      # 301 tests
 pytest -q tests/test_e2e.py    # the 10-step end-to-end flow
 ```
 
@@ -172,7 +172,7 @@ cover.
 | `simulator/` | Virtual ESP32 that is indistinguishable to the gateway |
 | `firmware/` | ESP32 sensor and controller nodes (PlatformIO) |
 | `frontend/` | Next.js dashboard (static export) |
-| `tests/` | 295 tests |
+| `tests/` | 301 tests |
 | `infrastructure/` | Docker compose, Dockerfiles, mosquitto config |
 | `scripts/` | Development helpers |
 
