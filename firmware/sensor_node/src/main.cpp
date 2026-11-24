@@ -11,19 +11,25 @@
 //                                is the one event a user notices being late.
 //   task_mqtt    (prio 2)        owns the network. Nothing else touches Wi-Fi
 //                                or MQTT, so there is no lock to get wrong.
-//   task_espnow  (prio 1)        mirrors each sample to the controller.
+//   task_espnow  (prio 3)        sends a SensorFrame to the controller every
+//                                2 s, and at once when motion starts; reads
+//                                back the controller's StateFrame to measure
+//                                the link (see homepilot_espnow.h).
 //
 // Sensor values cross tasks through a mutex-guarded struct rather than a queue:
 // readers want the *latest* value, not a backlog, and a queue that nobody
 // drains fast enough would hand the publisher stale samples.
 
 #include <Arduino.h>
+
+#include <atomic>
 #include <Wire.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 
 #include "homepilot_board.h"
 #include "homepilot_dht20.h"
+#include "homepilot_espnow.h"
 #include "homepilot_messages.h"
 #include "homepilot_net.h"
 #include "homepilot_protocol.h"
@@ -43,13 +49,47 @@
 
 using namespace homepilot;
 
-static constexpr const char* FIRMWARE_VERSION = "sensor-0.3.0";
+static constexpr const char* FIRMWARE_VERSION = "sensor-0.4.0";
 static constexpr uint32_t TELEMETRY_PERIOD_MS = 5000;
 
-// ESP-NOW peer: the controller node's MAC. FF:FF:... is broadcast, which works
-// without pairing and is the right default for a two-node lab setup. Replace
-// with the controller's real MAC (it prints its own at boot) to cut the noise.
+// ESP-NOW peer: the controller node's MAC. It starts as broadcast, which needs
+// no pairing, and is replaced by the controller's real MAC the first time a
+// StateFrame arrives from it. Unicast is worth switching to: it gets a MAC-layer
+// ack and automatic retries, where a broadcast is fire-and-forget.
+static const uint8_t kBroadcastMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 static uint8_t controllerMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+static constexpr uint32_t ESPNOW_PERIOD_MS = 2000;
+
+// ------------------------------------------------------------ ESP-NOW link --
+// Written from the Wi-Fi task's callbacks, read by task_espnow. The learned
+// controller MAC is handed over through g_learnedMacPending, so the peer table
+// is only ever changed from task_espnow.
+struct LinkStats {
+  std::atomic<uint32_t> framesSent{0};
+  std::atomic<uint32_t> sendFailures{0};  // unicast only: no MAC-layer ack
+  std::atomic<uint32_t> statesReceived{0};
+  std::atomic<uint32_t> badFrames{0};
+  volatile uint32_t lastRttMs = 0;
+  volatile uint32_t lastStateMs = 0;
+};
+static LinkStats g_link;
+static volatile bool g_learnedMacPending = false;
+static uint8_t g_learnedMac[6] = {0};
+static bool g_unicast = false;
+static espnow::StateFrame g_lastState = {};
+static volatile bool g_stateFresh = false;
+
+// The send times of the last few frames, so an echoed ackSeq becomes an RTT.
+struct SentRecord {
+  uint32_t seq;
+  uint32_t ms;
+};
+static constexpr size_t kSentRing = 8;
+static SentRecord g_sent[kSentRing] = {};
+static size_t g_sentIdx = 0;
+static uint32_t g_espnowSeq = 1;
+
+static TaskHandle_t g_espnowTask = nullptr;
 
 // -------------------------------------------------------------- shared state --
 struct SharedSensors {
@@ -231,34 +271,146 @@ static void task_pir(void* arg) {
     const bool level = digitalRead(HP_PIN_PIR) == HIGH;
     const uint32_t now = millis();
 
+    bool started = false;
     if (xSemaphoreTake(g_sensorMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      const bool was = g_sensors.motion;
       if (count != lastSeenCount || level) {
         g_sensors.motionLastMs = now;
         lastSeenCount = count;
       }
       g_sensors.motion =
           g_sensors.motionLastMs != 0 && (now - g_sensors.motionLastMs) < kHoldMs;
+      started = !was && g_sensors.motion;
       xSemaphoreGive(g_sensorMutex);
+    }
+    // Wake the ESP-NOW task now instead of on its next 2 s tick, so the
+    // controller's motion rule fires within one radio round trip.
+    if (started && g_espnowTask != nullptr) {
+      xTaskNotify(g_espnowTask, espnow::REASON_MOTION, eSetValueWithOverwrite);
     }
     vTaskDelay(pdMS_TO_TICKS(100));
   }
 }
 
+// Receive side: only StateFrames from a controller are accepted. Runs on the
+// Wi-Fi task, so it copies and returns; printing happens in task_espnow.
+static void onEspNowRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+  if (!espnow::isFrame(data, len, espnow::FRAME_STATE, sizeof(espnow::StateFrame))) {
+    g_link.badFrames++;
+    return;
+  }
+  espnow::StateFrame st;
+  memcpy(&st, data, sizeof(st));
+
+  const uint32_t now = millis();
+  for (size_t i = 0; i < kSentRing; i++) {
+    if (st.ackSeq != 0 && g_sent[i].seq == st.ackSeq) {
+      g_link.lastRttMs = now - g_sent[i].ms;
+      break;
+    }
+  }
+  g_lastState = st;
+  g_stateFresh = true;
+  g_link.statesReceived++;
+  g_link.lastStateMs = now;
+
+  if (!g_unicast && !g_learnedMacPending && info != nullptr) {
+    memcpy(g_learnedMac, info->src_addr, 6);
+    g_learnedMacPending = true;
+  }
+}
+
+static void onEspNowSent(HP_ESPNOW_SEND_CB_ARG info, esp_now_send_status_t status) {
+  (void)info;
+  // A broadcast is always reported as success, so this only counts for
+  // unicast -- which is exactly when a failure means something.
+  if (status != ESP_NOW_SEND_SUCCESS) g_link.sendFailures++;
+}
+
+static void switchToUnicast() {
+  if (!g_learnedMacPending) return;
+  g_learnedMacPending = false;
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, g_learnedMac, 6);
+  peer.channel = 0;  // follow the station channel
+  peer.encrypt = false;
+  if (!esp_now_is_peer_exist(g_learnedMac) && esp_now_add_peer(&peer) != ESP_OK) {
+    Serial.println("[espnow] could not add the controller as a unicast peer -- staying on broadcast");
+    return;
+  }
+  memcpy(controllerMac, g_learnedMac, 6);
+  g_unicast = true;
+  Serial.printf("[espnow] controller found at %02X:%02X:%02X:%02X:%02X:%02X -- now unicast\n",
+                controllerMac[0], controllerMac[1], controllerMac[2], controllerMac[3],
+                controllerMac[4], controllerMac[5]);
+}
+
 static void task_espnow(void* arg) {
   (void)arg;
+  uint32_t lastReport = 0;
   for (;;) {
-    SensorSample s;
+    // Sleep until the period elapses or task_pir reports a motion edge.
+    uint32_t reason = espnow::REASON_PERIODIC;
+    if (xTaskNotifyWait(0, UINT32_MAX, &reason, pdMS_TO_TICKS(ESPNOW_PERIOD_MS)) != pdTRUE) {
+      reason = espnow::REASON_PERIODIC;
+    }
+
+    switchToUnicast();
+
+    espnow::SensorFrame f = {};
+    espnow::fillHeader(f.hdr, espnow::FRAME_SENSOR, g_espnowSeq);
+    f.tempCenti = espnow::TEMP_ABSENT;
+    f.humidityCenti = espnow::HUMIDITY_ABSENT;
+    f.lightRaw = espnow::LIGHT_ABSENT;
+    f.motion = espnow::MOTION_ABSENT;
+    f.reason = (uint8_t)reason;
     if (xSemaphoreTake(g_sensorMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-      s.temperatureC = g_sensors.temperatureC;
-      s.humidityPct = g_sensors.humidityPct;
-      s.lightRaw = g_sensors.lightRaw;
-      s.motion = g_sensors.motion ? 1 : 0;
+      // A faulted sensor is sent as absent, never as its last value, for the
+      // same reason the MQTT path does: the controller's rules must not act on
+      // a temperature nobody measured.
+      f.tempCenti = espnow::encodeTemp(g_sensors.temperatureC);
+      f.humidityCenti = espnow::encodeHumidity(g_sensors.humidityPct);
+      if (strcmp(g_sensors.ldrHealth, HEALTH_OK) == 0 && g_sensors.lightRaw >= 0) {
+        f.lightRaw = (int16_t)g_sensors.lightRaw;
+      }
+      f.motion = g_sensors.motion ? 1 : 0;
       xSemaphoreGive(g_sensorMutex);
     }
-    // A fixed-size struct, not JSON: ESP-NOW's payload limit is 250 bytes and
-    // both ends are built from this header, so there is no version skew to fear.
-    esp_now_send(controllerMac, (const uint8_t*)&s, sizeof(s));
-    vTaskDelay(pdMS_TO_TICKS(2000));
+
+    g_sent[g_sentIdx] = {g_espnowSeq, millis()};
+    g_sentIdx = (g_sentIdx + 1) % kSentRing;
+    g_espnowSeq++;
+
+    const uint8_t* dest = g_unicast ? controllerMac : kBroadcastMac;
+    if (esp_now_send(dest, (const uint8_t*)&f, sizeof(f)) == ESP_OK) {
+      g_link.framesSent++;
+    } else {
+      g_link.sendFailures++;
+    }
+    if (reason == espnow::REASON_MOTION) {
+      Serial.printf("[espnow] motion edge -> sent seq=%u at once\n", (unsigned)f.hdr.seq);
+    }
+
+    if (g_stateFresh) {
+      g_stateFresh = false;
+      const espnow::StateFrame st = g_lastState;
+      Serial.printf("[espnow] controller: light=%s fan=%s(%u%%) rule=%s rules=%s rtt=%ums\n",
+                    st.lightOn ? "on" : "off", st.fanOn ? "on" : "off", st.fanSpeed,
+                    espnow::ruleName(st.lastRule), st.rulesEnabled ? "on" : "off",
+                    (unsigned)g_link.lastRttMs);
+    }
+
+    // A periodic health line: the numbers the report's ESP-NOW section needs.
+    const uint32_t now = millis();
+    if (now - lastReport >= 30000) {
+      lastReport = now;
+      const bool linkUp = g_link.lastStateMs != 0 && (now - g_link.lastStateMs) < 10000;
+      Serial.printf("[espnow] link %s: sent=%u replies=%u send_fail=%u bad=%u mode=%s\n",
+                    linkUp ? "UP" : "DOWN (no controller reply in 10 s)",
+                    (unsigned)g_link.framesSent.load(), (unsigned)g_link.statesReceived.load(),
+                    (unsigned)g_link.sendFailures.load(), (unsigned)g_link.badFrames.load(),
+                    g_unicast ? "unicast" : "broadcast");
+    }
   }
 }
 
@@ -345,12 +497,14 @@ void setup() {
   // ESP-NOW shares the Wi-Fi radio, so it must be started after WiFi.mode()
   // and locked to the station channel or peers will not hear each other.
   if (esp_now_init() == ESP_OK) {
+    esp_now_register_recv_cb(onEspNowRecv);
+    esp_now_register_send_cb(onEspNowSent);
     esp_now_peer_info_t peer = {};
-    memcpy(peer.peer_addr, controllerMac, 6);
+    memcpy(peer.peer_addr, kBroadcastMac, 6);
     peer.channel = 0;  // follow the station channel
     peer.encrypt = false;
     if (esp_now_add_peer(&peer) != ESP_OK) {
-      Serial.println("[espnow] could not add the controller peer");
+      Serial.println("[espnow] could not add the broadcast peer");
     }
     uint8_t mac[6];
     esp_wifi_get_mac(WIFI_IF_STA, mac);
@@ -365,7 +519,8 @@ void setup() {
   xTaskCreatePinnedToCore(task_dht20, "dht20", 4096, nullptr, 3, nullptr, 1);
   xTaskCreatePinnedToCore(task_light, "light", 2560, nullptr, 2, nullptr, 1);
   xTaskCreatePinnedToCore(task_pir, "pir", 2560, nullptr, 4, nullptr, 1);
-  xTaskCreatePinnedToCore(task_espnow, "espnow", 3072, nullptr, 1, nullptr, 1);
+  // Priority 3: a motion edge should reach the controller ahead of a DHT20 read.
+  xTaskCreatePinnedToCore(task_espnow, "espnow", 4096, nullptr, 3, &g_espnowTask, 1);
   xTaskCreatePinnedToCore(task_mqtt, "mqtt", 8192, nullptr, 2, nullptr, 0);
 }
 

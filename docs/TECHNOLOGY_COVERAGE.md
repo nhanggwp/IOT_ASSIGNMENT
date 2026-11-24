@@ -70,6 +70,32 @@ unverified placeholder — see `docs/HARDWARE_WIRING.md`.
 
 ---
 
+### ESP-NOW link and local rules (course code T06)
+
+**Tier: T3** — builds for every board environment, never run on two boards.
+
+Two-way and broker-free. The sensor node sends a packed `SensorFrame` (magic,
+version, type, seq, fixed-point readings with explicit "absent" values) every
+2 s and immediately on a motion edge. The controller runs four rules on it —
+motion + dark → light on, 60 s idle → that light off, > 30 °C → fan on,
+< 28 °C → that fan off — and answers each frame with a `StateFrame` that
+echoes the sensor's seq, so the sensor logs the round-trip time and delivery
+ratio. Both sides learn each other's MAC from the first frame and switch from
+broadcast to unicast.
+
+Rules never fight the rest of the system: an MQTT command or a local `/light`
+`/fan` call holds that actuator for 5 min, and a rule only switches off what a
+rule switched on. Rule-driven changes are published as retained state, so the
+dashboard and CoreIOT see them. Runtime switch: `GET /rules?enabled=0|1`.
+
+*Replaces:* a one-way mirror that memcpy'd `SensorSample` (including
+`const char*` pointers) and accepted any frame of the right size, plus a
+single "light on while MQTT is down" fallback that never turned the light off.
+*Not verified:* any of it on hardware — see `docs/HARDWARE_TESTING.md` §10a
+for the checks and the numbers (RTT, delivery ratio) to record.
+
+---
+
 ### T08 — Actuators (RGB LED, fan, LCD)
 
 **Tier: T3 for hardware, T2 for the command path.**

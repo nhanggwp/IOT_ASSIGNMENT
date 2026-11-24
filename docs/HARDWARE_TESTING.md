@@ -225,6 +225,57 @@ mosquitto_sub -h <broker> -t 'homepilot/#' -v
 
 ---
 
+## 10a. ESP-NOW link and local rules (T06)
+
+The two nodes talk to each other directly, with no broker in the path. The
+sensor sends a `SensorFrame` every 2 s and **at once** when motion starts; the
+controller evaluates four local rules and answers each frame with a
+`StateFrame` (wire format: `firmware/shared/homepilot_espnow.h`).
+
+| Rule | Condition | Action | Only if |
+|---|---|---|---|
+| R1 | motion **and** `light_raw < 500` | light on | no command holds the light |
+| R2 | no motion for 60 s | light off | **R1** turned it on |
+| R3 | temperature `> 30 °C` | fan on | no command holds the fan |
+| R4 | temperature `< 28 °C` | fan off | **R3** turned it on |
+
+Thresholds match the CoreIOT RuleChain and are build flags
+(`HP_RULE_DARK_RAW`, `HP_RULE_HOT_C`, `HP_RULE_COOL_C`, `HP_RULE_LIGHT_IDLE_MS`,
+`HP_RULE_MANUAL_HOLD_MS`). Any MQTT command (dashboard, LLM, gateway
+automation, CoreIOT RPC) or `/light` `/fan` call **holds** that actuator for
+5 min, during which the rules leave it alone. `HP_LOCAL_RULES_MODE=1` restores
+the old behaviour of running the rules only while MQTT is down.
+
+Checks, both serial monitors open:
+
+- [ ] Controller prints `[espnow] sensor node found at ...`; the sensor prints
+      `[espnow] controller found at ... -- now unicast`.
+- [ ] The sensor prints `[espnow] controller: light=... rule=... rtt=..ms`
+      every 2 s. **Record the RTT range for the report.**
+- [ ] Every 30 s the sensor prints `[espnow] link UP: sent=N replies=M ...`.
+      `M / N` is the delivery ratio; record it.
+- [ ] Cover the LDR, wave at the PIR: the sensor prints `motion edge -> sent
+      seq=.. at once`, the controller prints `[rules] R1 ... -> light ON`, and
+      the LED lights. The dashboard tile follows (state is published to MQTT).
+- [ ] Stay still for 60 s: `R2 ... -> light OFF`.
+- [ ] Warm the DHT20 above 30 °C (a hand around it): `R3 -> fan ON`; let it
+      cool below 28 °C: `R4 -> fan OFF`.
+- [ ] Turn the light off from the dashboard while waving at the PIR: it
+      **stays off** (`light_owner: remote` in `/status`). `GET /rules?release=1`
+      hands it back to the rules at once.
+- [ ] `GET /rules?enabled=0`, wave: nothing happens. `GET /rules?enabled=1`,
+      wave: light on. A clean before/after for the demo video.
+- [ ] **Stop the broker / gateway.** R1–R4 keep working: this is the part that
+      shows ESP-NOW is doing the work, not MQTT.
+- [ ] `GET /status` → `espnow_peer` (frames, MAC, last sample) and
+      `local_rules` (last rule, owners, thresholds) for a report screenshot.
+
+ESP-NOW rides on the Wi-Fi radio, so **both nodes must be on the same Wi-Fi
+channel** — joining the same access point does that. If one node cannot join
+Wi-Fi it scans across channels and the link drops until it does.
+
+---
+
 ## 11. Things that will probably go wrong first
 
 Ranked by how often they bite, from the shape of the code rather than from

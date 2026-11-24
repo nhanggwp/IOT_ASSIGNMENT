@@ -23,6 +23,8 @@
 // has no speed control, the state message reports the speed actually set.
 
 #include <Arduino.h>
+
+#include <atomic>
 #include <WebServer.h>
 #include <Wire.h>
 #include <esp_now.h>
@@ -30,6 +32,7 @@
 
 #include "homepilot_board.h"
 #include "homepilot_dedup.h"
+#include "homepilot_espnow.h"
 #include "homepilot_lcd.h"
 #include "homepilot_messages.h"
 #include "homepilot_net.h"
@@ -51,7 +54,63 @@
 
 using namespace homepilot;
 
-static constexpr const char* FIRMWARE_VERSION = "controller-0.3.0";
+static constexpr const char* FIRMWARE_VERSION = "controller-0.4.0";
+
+// ------------------------------------------------------------ local rules --
+// The rules that run on this node from ESP-NOW sensor data alone, with no
+// gateway, broker or cloud in the loop. Thresholds match the CoreIOT RuleChain
+// (docs/coreiot/rulechain-homepilot-smart-rules.json) so the two never argue
+// about what "hot" or "dark" means; every one can be overridden in build_flags.
+//
+//   HP_LOCAL_RULES_MODE  0 = off
+//                        1 = only while MQTT is down (the old fallback)
+//                        2 = always (default) -- see "ownership" below
+#ifndef HP_LOCAL_RULES_MODE
+#define HP_LOCAL_RULES_MODE 2
+#endif
+#ifndef HP_RULE_DARK_RAW
+#define HP_RULE_DARK_RAW 500          // light_raw below this is dark (RuleChain: < 500)
+#endif
+#ifndef HP_RULE_HOT_C
+#define HP_RULE_HOT_C 30.0f           // fan on above this (RuleChain: > 30)
+#endif
+#ifndef HP_RULE_COOL_C
+#define HP_RULE_COOL_C 28.0f          // fan the rule started goes off below this
+#endif
+#ifndef HP_RULE_LIGHT_IDLE_MS
+#define HP_RULE_LIGHT_IDLE_MS 60000   // light the rule lit goes off after this long with no motion
+#endif
+#ifndef HP_RULE_MANUAL_HOLD_MS
+#define HP_RULE_MANUAL_HOLD_MS 300000 // rules leave an actuator alone this long after a command
+#endif
+#ifndef HP_RULE_PEER_STALE_MS
+#define HP_RULE_PEER_STALE_MS 15000   // sensor data older than this is not acted on
+#endif
+
+// Who last moved an actuator. This is what keeps the local rules from fighting
+// the gateway, CoreIOT or a person: a command from any of them takes the
+// actuator for HP_RULE_MANUAL_HOLD_MS, and a rule only ever turns OFF what a
+// rule turned on -- it never switches off a light somebody asked for.
+enum Owner : uint8_t {
+  OWNER_NONE = 0,
+  OWNER_RULE = 1,
+  OWNER_REMOTE = 2,  // an MQTT command: dashboard, LLM, gateway automation, CoreIOT RPC
+  OWNER_HTTP = 3,    // this node's own web page
+};
+
+static const char* ownerName(uint8_t o) {
+  switch (o) {
+    case OWNER_RULE:   return "rule";
+    case OWNER_REMOTE: return "remote";
+    case OWNER_HTTP:   return "http";
+    default:           return "none";
+  }
+}
+
+struct Ownership {
+  uint8_t owner = OWNER_NONE;
+  uint32_t sinceMs = 0;
+};
 
 static String g_deviceId = HP_DEVICE_ID;
 static uint32_t g_seq = 0;
@@ -66,11 +125,37 @@ static Lcd g_lcd;
 static WebServer g_http(80);
 static SemaphoreHandle_t g_stateMutex = nullptr;
 
-// Mirrored from the sensor node over ESP-NOW, for the local fallback rule.
+// Mirrored from the sensor node over ESP-NOW, for the local rules. Written by
+// the receive callback on the Wi-Fi task; each field is one aligned word.
 static volatile float g_peerTempC = NAN;
+static volatile float g_peerHumidity = NAN;
 static volatile int g_peerLightRaw = -1;
 static volatile bool g_peerMotion = false;
 static volatile uint32_t g_peerLastMs = 0;
+static volatile uint32_t g_peerLastMotionMs = 0;
+static volatile uint32_t g_peerSeq = 0;
+static volatile bool g_peerMacPending = false;
+static uint8_t g_peerMac[6] = {0};
+static bool g_peerKnown = false;
+static std::atomic<uint32_t> g_espnowRx{0};
+static std::atomic<uint32_t> g_espnowBad{0};
+static std::atomic<uint32_t> g_espnowTx{0};
+static std::atomic<uint32_t> g_espnowTxFail{0};
+static uint32_t g_espnowStateSeq = 1;
+
+static bool g_rulesEnabled = HP_LOCAL_RULES_MODE != 0;
+static Ownership g_lightOwner;
+static Ownership g_fanOwner;
+static uint8_t g_lastRule = espnow::RULE_NONE;
+static uint32_t g_lastRuleMs = 0;
+static uint32_t g_rulesFired = 0;
+
+static TaskHandle_t g_rulesTask = nullptr;
+
+// Set by anything that changes the actuators outside the MQTT task (a rule,
+// the HTTP page); task_mqtt publishes the retained state. PubSubClient is not
+// thread-safe, so only the task that runs g_net.loop() may publish.
+static volatile bool g_statePending = false;
 
 static uint32_t g_commandsHandled = 0;
 static uint32_t g_duplicatesRejected = 0;
@@ -328,6 +413,16 @@ static void handleCommand(const uint8_t* payload, unsigned int len) {
   Serial.printf("[cmd] %s %s -> %s%s%s\n", cmd.action.c_str(), cmd.commandId.c_str(),
                 status, error ? ": " : "", error ? error : "");
 
+  // A command that moved the light or fan takes it away from the local rules
+  // for a while -- whoever spoke last wins, and the rules do not fight them.
+  if (strcmp(status, ACK_APPLIED) == 0) {
+    if (cmd.action == ACTION_SET_LIGHT) {
+      g_lightOwner = {OWNER_REMOTE, millis()};
+    } else if (cmd.action == ACTION_SET_FAN) {
+      g_fanOwner = {OWNER_REMOTE, millis()};
+    }
+  }
+
   publishAck(cmd.commandId, status, error);
   if (strcmp(status, ACK_APPLIED) == 0 || cmd.action == ACTION_REQUEST_STATE) {
     publishState();
@@ -344,17 +439,57 @@ static void onMqttMessage(const char* topic, const uint8_t* payload, unsigned in
 }
 
 // ------------------------------------------------------------- ESP-NOW rx --
+// Runs on the Wi-Fi task: copy, then wake task_rules, which evaluates the rules
+// and sends the reply. Nothing slow and no peer-table changes happen here.
 static void onEspNowRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
-  (void)info;
-  if (len != (int)sizeof(SensorSample)) {
-    return;  // not ours
+  if (!espnow::isFrame(data, len, espnow::FRAME_SENSOR, sizeof(espnow::SensorFrame))) {
+    g_espnowBad++;
+    return;  // another group's broadcast, or a version we do not speak
   }
-  SensorSample s;
-  memcpy(&s, data, sizeof(s));
-  g_peerTempC = s.temperatureC;
-  g_peerLightRaw = s.lightRaw;
-  g_peerMotion = s.motion > 0;
-  g_peerLastMs = millis();
+  espnow::SensorFrame f;
+  memcpy(&f, data, sizeof(f));
+
+  const uint32_t now = millis();
+  g_peerTempC = espnow::decodeTemp(f.tempCenti);
+  g_peerHumidity = espnow::decodeHumidity(f.humidityCenti);
+  g_peerLightRaw = f.lightRaw;
+  g_peerMotion = f.motion == 1;
+  if (f.motion == 1) g_peerLastMotionMs = now;
+  g_peerSeq = f.hdr.seq;
+  g_peerLastMs = now;
+  g_espnowRx++;
+
+  if (!g_peerKnown && !g_peerMacPending && info != nullptr) {
+    memcpy(g_peerMac, info->src_addr, 6);
+    g_peerMacPending = true;
+  }
+  if (g_rulesTask != nullptr) xTaskNotifyGive(g_rulesTask);
+}
+
+static void onEspNowSent(HP_ESPNOW_SEND_CB_ARG info, esp_now_send_status_t status) {
+  (void)info;
+  if (status != ESP_NOW_SEND_SUCCESS) g_espnowTxFail++;
+}
+
+// Reply to the sensor node with what the actuators are doing and which rule
+// moved them last. Echoing the sensor's seq lets the sensor time the round trip.
+static void sendStateToSensor() {
+  if (!g_peerKnown) return;
+  espnow::StateFrame st = {};
+  espnow::fillHeader(st.hdr, espnow::FRAME_STATE, g_espnowStateSeq++);
+  st.ackSeq = g_peerSeq;
+  st.lightOn = g_light.on;
+  st.fanOn = g_fan.on;
+  st.fanSpeed = g_fan.speed;
+  st.lastRule = g_lastRule;
+  st.rulesEnabled = g_rulesEnabled;
+  st.lightOwner = g_lightOwner.owner;
+  st.fanOwner = g_fanOwner.owner;
+  if (esp_now_send(g_peerMac, (const uint8_t*)&st, sizeof(st)) == ESP_OK) {
+    g_espnowTx++;
+  } else {
+    g_espnowTxFail++;
+  }
 }
 
 // ---------------------------------------------------------- local HTTP API --
@@ -394,8 +529,37 @@ static void httpStatus() {
   JsonObject peer = doc["espnow_peer"].to<JsonObject>();
   peer["age_ms"] = g_peerLastMs == 0 ? -1 : (long)(millis() - g_peerLastMs);
   if (!isnan(g_peerTempC)) peer["temperature_c"] = g_peerTempC;
+  if (!isnan(g_peerHumidity)) peer["humidity_pct"] = g_peerHumidity;
   peer["light_raw"] = g_peerLightRaw;
   peer["motion"] = g_peerMotion;
+  peer["seq"] = g_peerSeq;
+  if (g_peerKnown) {
+    char mac[18];
+    snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", g_peerMac[0], g_peerMac[1],
+             g_peerMac[2], g_peerMac[3], g_peerMac[4], g_peerMac[5]);
+    peer["mac"] = mac;
+  }
+  peer["frames_rx"] = g_espnowRx.load();
+  peer["frames_bad"] = g_espnowBad.load();
+  peer["replies_tx"] = g_espnowTx.load();
+  peer["replies_failed"] = g_espnowTxFail.load();
+
+  const uint32_t nowMs = millis();
+  JsonObject rules = doc["local_rules"].to<JsonObject>();
+  rules["mode"] = HP_LOCAL_RULES_MODE;
+  rules["enabled"] = g_rulesEnabled;
+  rules["active_now"] = g_rulesEnabled && (HP_LOCAL_RULES_MODE == 2 || !g_net.connected());
+  rules["last_rule"] = espnow::ruleName(g_lastRule);
+  rules["last_rule_age_ms"] = g_lastRuleMs == 0 ? -1 : (long)(nowMs - g_lastRuleMs);
+  rules["fired"] = g_rulesFired;
+  rules["light_owner"] = ownerName(g_lightOwner.owner);
+  rules["fan_owner"] = ownerName(g_fanOwner.owner);
+  JsonObject th = rules["thresholds"].to<JsonObject>();
+  th["dark_raw_below"] = HP_RULE_DARK_RAW;
+  th["fan_on_above_c"] = HP_RULE_HOT_C;
+  th["fan_off_below_c"] = HP_RULE_COOL_C;
+  th["light_idle_off_ms"] = HP_RULE_LIGHT_IDLE_MS;
+  th["command_hold_ms"] = HP_RULE_MANUAL_HOLD_MS;
 
   // The firmware states its own GPIO assignments, so wiring can be checked
   // against what is running rather than against what a doc claims is running.
@@ -441,6 +605,12 @@ static void httpLight() {
     g_http.send(400, "application/json", "{\"error\":\"state must be on or off\"}");
     return;
   }
+  // Same lock as the MQTT command path and the rules task: three writers now
+  // share g_light, and a half-applied colour is a visible glitch.
+  if (xSemaphoreTake(g_stateMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+    g_http.send(503, "application/json", "{\"error\":\"node busy; state lock not acquired\"}");
+    return;
+  }
   g_light.on = (state == "on");
   if (g_http.hasArg("r")) g_light.r = (uint8_t)constrain(g_http.arg("r").toInt(), 0, 255);
   if (g_http.hasArg("g")) g_light.g = (uint8_t)constrain(g_http.arg("g").toInt(), 0, 255);
@@ -449,13 +619,20 @@ static void httpLight() {
     g_light.r = g_light.g = g_light.b = 255;
   }
   applyLight();
-  publishState();  // keep the gateway's view truthful about a local change
+  g_lightOwner = {OWNER_HTTP, millis()};
+  xSemaphoreGive(g_stateMutex);
+  g_statePending = true;  // keep the gateway's view truthful about a local change
+  if (g_rulesTask != nullptr) xTaskNotifyGive(g_rulesTask);  // tell the sensor too
   httpStatus();
 }
 
 static void httpFan() {
   if (!g_http.hasArg("state")) {
     g_http.send(400, "application/json", "{\"error\":\"state=on|off required\"}");
+    return;
+  }
+  if (xSemaphoreTake(g_stateMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+    g_http.send(503, "application/json", "{\"error\":\"node busy; state lock not acquired\"}");
     return;
   }
   g_fan.on = g_http.arg("state") == "on";
@@ -465,7 +642,33 @@ static void httpFan() {
     g_fan.speed = 100;
   }
   applyFan();
-  publishState();
+  g_fanOwner = {OWNER_HTTP, millis()};
+  xSemaphoreGive(g_stateMutex);
+  g_statePending = true;
+  if (g_rulesTask != nullptr) xTaskNotifyGive(g_rulesTask);
+  httpStatus();
+}
+
+// GET /rules?enabled=0|1  -- switch the local ESP-NOW rules at runtime, so a
+// demo can show the same motion doing nothing, then lighting the LED.
+// GET /rules?release=1    -- hand both actuators back to the rules now
+// instead of waiting out the command hold.
+static void httpRules() {
+  if (g_http.hasArg("enabled")) {
+    if (HP_LOCAL_RULES_MODE == 0) {
+      g_http.send(409, "application/json",
+                  "{\"error\":\"built with HP_LOCAL_RULES_MODE=0; rules are compiled off\"}");
+      return;
+    }
+    g_rulesEnabled = g_http.arg("enabled").toInt() != 0;
+    Serial.printf("[rules] %s from the web page\n", g_rulesEnabled ? "enabled" : "disabled");
+  }
+  if (g_http.hasArg("release") && g_http.arg("release").toInt() != 0) {
+    g_lightOwner = {OWNER_NONE, millis()};
+    g_fanOwner = {OWNER_NONE, millis()};
+    Serial.println("[rules] actuators released back to the rules");
+  }
+  if (g_rulesTask != nullptr) xTaskNotifyGive(g_rulesTask);
   httpStatus();
 }
 
@@ -628,6 +831,12 @@ static void task_mqtt(void* arg) {
     } else if (!up) {
       announced = false;
     }
+    // State changed by a rule or the web page. Left pending while offline:
+    // publishOnline() sends the current state on reconnect anyway.
+    if (up && g_statePending) {
+      g_statePending = false;
+      publishState();
+    }
 #if HP_STATUS_LED_ENABLED
     digitalWrite(HP_PIN_STATUS_LED, up ? HIGH : ((millis() / 500) % 2));
 #endif
@@ -643,35 +852,133 @@ static void task_http(void* arg) {
   }
 }
 
-// The local fallback rule. Runs only when the gateway has been unreachable for
-// a while, so it cannot fight the gateway's own automations -- two controllers
-// disagreeing about one light is worse than no automation at all.
-static void task_fallback(void* arg) {
+// ------------------------------------------------------------ local rules --
+// Woken by every SensorFrame (so a motion edge is acted on within a radio round
+// trip), and at least once a second so the idle-off timer still runs when the
+// sensor goes quiet. Four rules, in two pairs:
+//
+//   R1 motion + dark            -> light on    (unless someone else holds it)
+//   R2 no motion for IDLE_MS    -> light off   (only if R1 turned it on)
+//   R3 temperature > HOT_C      -> fan on      (unless someone else holds it)
+//   R4 temperature < COOL_C     -> fan off     (only if R3 turned it on)
+//
+// The gap between HOT_C and COOL_C is hysteresis: a room sitting at 30.0 C
+// would otherwise flick the fan on and off with every DHT20 read.
+
+static bool heldByCommand(const Ownership& o, uint32_t now) {
+  return (o.owner == OWNER_REMOTE || o.owner == OWNER_HTTP) &&
+         (now - o.sinceMs) < HP_RULE_MANUAL_HOLD_MS;
+}
+
+// A command hold that has run out returns the actuator to nobody, so the rules
+// may act on it again. The actuator keeps its state: an expired hold is not a
+// reason to switch anything off.
+static void expireHold(Ownership& o, const char* what, uint32_t now) {
+  if ((o.owner == OWNER_REMOTE || o.owner == OWNER_HTTP) &&
+      (now - o.sinceMs) >= HP_RULE_MANUAL_HOLD_MS) {
+    Serial.printf("[rules] %s command hold expired -- back under local rules\n", what);
+    o = {OWNER_NONE, now};
+  }
+}
+
+static void ruleFired(uint8_t rule, uint32_t now) {
+  g_lastRule = rule;
+  g_lastRuleMs = now;
+  g_rulesFired++;
+}
+
+static void task_rules(void* arg) {
   (void)arg;
-  static constexpr uint32_t kGatewayGraceMs = 30000;
-  static constexpr int kDarkThreshold = 800;
-  uint32_t lastAction = 0;
-
   for (;;) {
+    const uint32_t woken = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
     const uint32_t now = millis();
-    const bool peerFresh = g_peerLastMs != 0 && (now - g_peerLastMs) < 15000;
 
-    if (!g_net.connected() && peerFresh && (now - lastAction) > kGatewayGraceMs) {
-      const bool dark = g_peerLightRaw >= 0 && g_peerLightRaw < kDarkThreshold;
-      if (dark && g_peerMotion && !g_light.on) {
-        Serial.println("[fallback] dark + motion, gateway unreachable: light on");
-        if (xSemaphoreTake(g_stateMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
-          g_light.on = true;
-          if (g_light.r == 0 && g_light.g == 0 && g_light.b == 0) {
-            g_light.r = g_light.g = g_light.b = 255;
-          }
-          applyLight();
-          xSemaphoreGive(g_stateMutex);
-        }
-        lastAction = now;
+    // Learn the sensor's MAC from its first frame and add it as a unicast
+    // peer, so replies get a MAC-layer ack and retries.
+    if (g_peerMacPending && !g_peerKnown) {
+      g_peerMacPending = false;
+      esp_now_peer_info_t peer = {};
+      memcpy(peer.peer_addr, g_peerMac, 6);
+      peer.channel = 0;  // follow the station channel
+      peer.encrypt = false;
+      if (esp_now_is_peer_exist(g_peerMac) || esp_now_add_peer(&peer) == ESP_OK) {
+        g_peerKnown = true;
+        Serial.printf("[espnow] sensor node found at %02X:%02X:%02X:%02X:%02X:%02X\n",
+                      g_peerMac[0], g_peerMac[1], g_peerMac[2], g_peerMac[3], g_peerMac[4],
+                      g_peerMac[5]);
+      } else {
+        Serial.println("[espnow] could not add the sensor node as a peer -- no replies");
       }
     }
-    vTaskDelay(pdMS_TO_TICKS(1000));
+
+    const bool active =
+        g_rulesEnabled && (HP_LOCAL_RULES_MODE == 2 ||
+                           (HP_LOCAL_RULES_MODE == 1 && !g_net.connected()));
+    const bool peerFresh = g_peerLastMs != 0 && (now - g_peerLastMs) < HP_RULE_PEER_STALE_MS;
+    bool changed = false;
+
+    if (active && peerFresh && xSemaphoreTake(g_stateMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+      expireHold(g_lightOwner, "light", now);
+      expireHold(g_fanOwner, "fan", now);
+
+      // Copy the volatile peer fields once, so one evaluation sees one sample.
+      const int lightRaw = g_peerLightRaw;
+      const bool motion = g_peerMotion;
+      const uint32_t lastMotion = g_peerLastMotionMs;
+      const float tempC = g_peerTempC;
+
+      // R1 / R2 -- light.
+      const bool dark = lightRaw >= 0 && lightRaw < HP_RULE_DARK_RAW;
+      if (motion && dark && !g_light.on && !heldByCommand(g_lightOwner, now)) {
+        g_light.on = true;
+        if (g_light.r == 0 && g_light.g == 0 && g_light.b == 0) {
+          g_light.r = g_light.g = g_light.b = 255;
+        }
+        applyLight();
+        g_lightOwner = {OWNER_RULE, now};
+        ruleFired(espnow::RULE_MOTION_LIGHT_ON, now);
+        Serial.printf("[rules] R1 motion + dark (light_raw=%d < %d) -> light ON\n", lightRaw,
+                      HP_RULE_DARK_RAW);
+        changed = true;
+      } else if (g_light.on && g_lightOwner.owner == OWNER_RULE && !motion &&
+                 (now - lastMotion) >= HP_RULE_LIGHT_IDLE_MS) {
+        g_light.on = false;
+        applyLight();
+        g_lightOwner = {OWNER_NONE, now};
+        ruleFired(espnow::RULE_IDLE_LIGHT_OFF, now);
+        Serial.printf("[rules] R2 no motion for %u s -> light OFF\n",
+                      (unsigned)(HP_RULE_LIGHT_IDLE_MS / 1000));
+        changed = true;
+      }
+
+      // R3 / R4 -- fan. An absent temperature (faulted DHT20) decides nothing.
+      if (!isnan(tempC)) {
+        if (tempC > HP_RULE_HOT_C && !g_fan.on && !heldByCommand(g_fanOwner, now)) {
+          g_fan.on = true;
+          g_fan.speed = 100;
+          applyFan();
+          g_fanOwner = {OWNER_RULE, now};
+          ruleFired(espnow::RULE_HOT_FAN_ON, now);
+          Serial.printf("[rules] R3 %.1f C > %.1f C -> fan ON\n", tempC, (double)HP_RULE_HOT_C);
+          changed = true;
+        } else if (g_fan.on && g_fanOwner.owner == OWNER_RULE && tempC < HP_RULE_COOL_C) {
+          g_fan.on = false;
+          g_fan.speed = 0;
+          applyFan();
+          g_fanOwner = {OWNER_NONE, now};
+          ruleFired(espnow::RULE_COOL_FAN_OFF, now);
+          Serial.printf("[rules] R4 %.1f C < %.1f C -> fan OFF\n", tempC,
+                        (double)HP_RULE_COOL_C);
+          changed = true;
+        }
+      }
+      xSemaphoreGive(g_stateMutex);
+    }
+
+    if (changed) g_statePending = true;  // task_mqtt tells the gateway
+    // Reply to every sensor frame and to every change, not to the 1 s timeout
+    // ticks: a reply is what the sensor times the round trip against.
+    if (woken > 0 || changed) sendStateToSensor();
   }
 }
 
@@ -733,14 +1040,19 @@ void setup() {
 
   if (esp_now_init() == ESP_OK) {
     esp_now_register_recv_cb(onEspNowRecv);
+    esp_now_register_send_cb(onEspNowSent);
     uint8_t mac[6];
     esp_wifi_get_mac(WIFI_IF_STA, mac);
     Serial.printf("[espnow] this node's MAC: %02X:%02X:%02X:%02X:%02X:%02X\n", mac[0],
                   mac[1], mac[2], mac[3], mac[4], mac[5]);
-    Serial.println("[espnow] put this MAC in the sensor node's controllerMac to stop broadcasting");
+    Serial.println("[espnow] the sensor node finds this MAC by itself from the first reply");
   } else {
-    Serial.println("[espnow] init failed -- MQTT still works, local fallback does not");
+    Serial.println("[espnow] init failed -- MQTT still works, local rules do not");
   }
+  Serial.printf("[rules] mode=%d dark<%d hot>%.1fC cool<%.1fC idle=%us hold=%us\n",
+                HP_LOCAL_RULES_MODE, HP_RULE_DARK_RAW, (double)HP_RULE_HOT_C,
+                (double)HP_RULE_COOL_C, (unsigned)(HP_RULE_LIGHT_IDLE_MS / 1000),
+                (unsigned)(HP_RULE_MANUAL_HOLD_MS / 1000));
 
   g_http.on("/", httpStatus);
   g_http.on("/status", httpStatus);
@@ -748,14 +1060,16 @@ void setup() {
   g_http.on("/fan", httpFan);
   g_http.on("/selftest", httpSelfTest);
   g_http.on("/pin", httpPin);
+  g_http.on("/rules", httpRules);
   g_http.onNotFound([]() {
     g_http.send(404, "application/json",
-                "{\"error\":\"not found\",\"routes\":[\"/status\",\"/light\",\"/fan\",\"/selftest\",\"/pin\"]}");
+                "{\"error\":\"not found\",\"routes\":[\"/status\",\"/light\",\"/fan\",\"/rules\",\"/selftest\",\"/pin\"]}");
   });
   g_http.begin();
 
   xTaskCreatePinnedToCore(task_actuator, "actuator", 4096, nullptr, 3, nullptr, 1);
-  xTaskCreatePinnedToCore(task_fallback, "fallback", 3072, nullptr, 1, nullptr, 1);
+  // Priority 3, above HTTP: the motion rule is the reaction a person waits on.
+  xTaskCreatePinnedToCore(task_rules, "rules", 4096, nullptr, 3, &g_rulesTask, 1);
   xTaskCreatePinnedToCore(task_http, "http", 6144, nullptr, 1, nullptr, 1);
   xTaskCreatePinnedToCore(task_mqtt, "mqtt", 8192, nullptr, 2, nullptr, 0);
 }
