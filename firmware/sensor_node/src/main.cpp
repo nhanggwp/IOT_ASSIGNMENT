@@ -212,7 +212,13 @@ static void task_light(void* arg) {
 
 static void task_pir(void* arg) {
   (void)arg;
-  pinMode(HP_PIN_PIR, INPUT);
+  // INPUT_PULLDOWN, not INPUT. A bare INPUT leaves the pin floating whenever
+  // the PIR is unplugged or wired to a different header, and a floating ESP32
+  // pin reads HIGH as often as not -- which reports motion forever and makes
+  // the RISING interrupt below fire on noise. A real PIR drives its output
+  // push-pull, so it overrides the ~45k internal pull-down without trouble.
+  // The practical effect: no sensor now reads false instead of a stuck true.
+  pinMode(HP_PIN_PIR, INPUT_PULLDOWN);
   attachInterrupt(digitalPinToInterrupt(HP_PIN_PIR), pirIsr, RISING);
 
   // Hold motion true for a few seconds after the last edge. An HC-SR501 pulses

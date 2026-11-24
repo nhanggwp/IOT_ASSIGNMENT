@@ -259,13 +259,16 @@ Timing, same machine, CPU only:
 
 This is the important half.
 
-* **No physical hardware has been tested.** Not one ESP32, DHT20, LDR, PIR,
-  LCD, RGB LED or fan. The firmware compiles; that is all that is claimed.
-* **No GPIO assignment is verified.** Every pin is a plausible placeholder.
-* **CoreIOT RPC has never been triggered from the platform.** The connection
-  itself is now verified against the live tenant (see "Measured: live CoreIOT"
-  below), but `rpc_received` is `0` — no RuleChain or widget has called
-  `setLightState`. That needs tenant credentials, not a device token.
+* **No actuator has been tested.** The LED, fan and LCD are still unrun: only
+  a sensor node is wired, so nothing with a motor or a display has been driven.
+  Sensors *have* now run on a real board -- see "Measured: real hardware".
+* **Only the sensor node's GPIOs are verified.** The controller node's pins are
+  still unconfirmed placeholders.
+* **No actuator has been commanded end to end.** CoreIOT RPC now reaches the
+  gateway (`rpc_received` climbed to 3) and `getValue` returned real state, but
+  `setLightState` times out: there is no controller node wired, so nothing is
+  listening for the command. The path is proven as far as the gateway, no
+  further.
 * **PhoWhisper has not heard a human.** The model now runs (see below), but
   only on text-to-speech audio. Accuracy on real Vietnamese speech, in a room,
   over a laptop microphone, is still unknown and will be worse.
@@ -273,6 +276,77 @@ This is the important half.
 * **No load, soak or multi-device testing.** One virtual device at a time.
 * **No security testing.** The development posture is anonymous MQTT, no TLS,
   no gateway authentication.
+
+---
+
+## Measured: real hardware
+
+Date: 2026-11-24. Board: OhStem Yolo UNO, ESP32-S3-WROOM-1, enumerating as
+Espressif VID `0x303a` on `/dev/cu.usbmodem101`. Peripherals wired by the
+owner: DHT20, LDR, PIR. This is the project's first physical run; everything
+before it was software against a simulator.
+
+Firmware `yolo_uno_s3` built clean and flashed, `Hash of data verified`. The
+board joined WiFi (`172.20.10.4`, RSSI -50 to -64) and connected to the broker.
+
+**Sensor readings, sampled off the broker**
+
+| Reading | Range observed | Health flag |
+|---|---|---|
+| `temperature_c` | 26.05 – 26.12 °C | `dht20: ok` |
+| `humidity_pct` | 57.0 – 58.1 % | `dht20: ok` |
+| `light_raw` / `light_lux_est` | 3555 – 3580 / ~873 lux | `ldr: ok` |
+| `motion` | `true` throughout | `pir: ok` |
+
+Temperature and humidity drift by hundredths between consecutive samples and
+light by a few counts, which is sensor noise -- the signature of a real ADC
+rather than a constant.
+
+**The PIR needed a test, not an assumption.** `motion` was `true` in every
+sample, which is equally consistent with "someone is sitting next to it" and
+with "the pin is floating and an unconnected ESP32 input reads high". The
+firmware configured the pin as bare `INPUT`, so both were live hypotheses.
+Switching it to `INPUT_PULLDOWN` separates them: an unconnected pin is then
+held low, while a PIR's push-pull output overrides the ~45 kΩ pull-down
+easily. After reflashing, `motion` stayed `true` from the first sample of a
+fresh boot (`seq=12`). Something is actively driving the pin, so **D3 / GPIO6
+is the right pin and the PIR is genuinely asserting**. The pull-down is kept:
+it turns a disconnected sensor into `false` instead of a permanent false
+positive, and stops the RISING interrupt firing on noise.
+
+*Still open:* whether `motion` ever returns to `false`. That needs the room
+empty for longer than the module's retrigger delay, which is a physical test
+nobody has run yet.
+
+### Bugs that only real hardware found
+
+The 295 tests did not catch any of these, because all four need a device that
+is not the simulator.
+
+| # | Bug | Consequence |
+|---|---|---|
+| 1 | Firmware sent `telemetry.v1`; contracts declare `homepilot.telemetry.v1` | **Every** message from real hardware rejected as malformed, with only a debug warning |
+| 2 | `buildStatus` sent `uptime_s`, which `StatusMessage` does not declare, and omitted `mode` | Status rejected under `extra="forbid"`; a real device that got through would have been filed as a simulated one |
+| 3 | `ts` was `millis()` since boot, forwarded verbatim to CoreIOT | Telemetry stored at **1970-01-01**. The platform's "latest value" never moved and every dashboard widget was blank -- while the data was arriving correctly the whole time |
+| 4 | PIR pin configured as floating `INPUT` | A disconnected sensor reports motion forever |
+
+Bug 3 is the instructive one. `telemetry_sent` was climbing, the connection
+was healthy and `last_error` was `null`, so every indicator the gateway
+exposes said it was working. It was found by asking CoreIOT for the 1970
+window directly:
+
+```
+GET /api/plugins/telemetry/DEVICE/<id>/values/timeseries?startTs=0&endTs=600000
+  temperature_c  ts=596545  26.65
+  humidity_pct   ts=596545  54.94
+  light_raw      ts=596545  3596
+```
+
+Those are the real board's values -- 26.6 °C and light 3596, not the
+simulator's 25.8 °C and 498 -- timestamped nine minutes after the Unix epoch.
+
+A regression test now reads the firmware header and compares each schema
+constant against the model default, so bug 1 cannot come back silently.
 
 ---
 

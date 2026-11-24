@@ -48,7 +48,15 @@ cd firmware/controller_node && pio run -e yolo_uno_s3
 | DHT20 (I²C, addr `0x38`) | SDA | `11` | **A4** | `8` | `21` |
 | | SCL | `12` | **A5** | `9` | `22` |
 | LDR (light) | analog in | `4` | **A3** | `4` | `34` |
-| PIR (motion) | digital in | `8` | **D5** | `13` | `27` |
+| PIR (motion) | digital in | `6` † | **D3** | `13` | `27` |
+
+† The header default in `homepilot_board.h` is `8` (**D5**); the sensor
+node overrides it to `6` (**D3**) in `firmware/sensor_node/platformio.ini`,
+which is the port the PIR is plugged into on the assembled board. That `6`
+is the only PIR pin confirmed on hardware: with the input pulled down
+internally it still reads high, so the sensor is demonstrably driving it.
+If you plug the PIR somewhere else, change the `-D HP_PIN_PIR=` line, not
+the header.
 | Status LED | digital out | `48` | **D13**, `LED_BUILTIN` | `21` | `2` |
 
 ### Controller node

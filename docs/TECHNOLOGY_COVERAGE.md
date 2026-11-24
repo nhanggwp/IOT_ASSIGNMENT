@@ -13,8 +13,10 @@ the thing this document exists to prevent.
 | **T3 — Compiles / implemented, unverified** | The code exists and builds, but has never run against the thing it targets. |
 | **T4 — Not implemented** | Absent. |
 
-> **No item in this project is currently T1.** No hardware has been connected.
-> Every hardware-dependent claim below is T2 or T3, and says which.
+> **The sensor path is T1 as of 2026-11-24**: an OhStem Yolo UNO with DHT20,
+> LDR and PIR has been flashed and observed publishing real readings that the
+> gateway ingests and forwards to CoreIOT. Everything actuator-side -- LED,
+> fan, LCD, and the controller node's pins -- is still T3, and says so.
 
 ---
 
@@ -188,9 +190,14 @@ that `handle_rpc` never raises.
 telemetry and attributes both 200, and the gateway's own bridge forwarding 21
 telemetry frames in 80 s with `last_error: null`. Numbers in
 `docs/TEST_RESULTS.md`.
-*Not verified:* **platform-to-gateway RPC.** `rpc_received` is `0` — no
-RuleChain or widget has called a method, which needs tenant credentials rather
-than a device token. See `docs/COREIOT_SETUP.md`.
+*Also verified from the platform side:* a dashboard built in the live tenant
+renders the real board's readings, and RPC calls issued by the platform reach
+`CoreIotBridge` (`rpc_received` 0 → 3). `getValue` returned real device state;
+an unknown method was refused with the supported list, against the live
+platform rather than a local broker.
+*Not verified:* **an actuator actually moving.** `setLightState` reaches the
+gateway and then times out waiting for a controller node, because none is
+wired. See `docs/COREIOT_SETUP.md`.
 
 ---
 
@@ -240,6 +247,6 @@ Vietnamese through the assistant — which routes through the confirmation gate.
 | T10 Dashboard | Yes | T2 | — (no hardware dependency) |
 | T11 LLM | Yes | T2 + live call | — |
 | T12 Vietnamese STT | Yes | T3 | Model download; real speech |
-| T13 CoreIOT | Yes | **T2** | Platform-initiated RPC (needs tenant login) |
+| T13 CoreIOT | Yes | **T2** | — (telemetry, dashboard and RPC all run against the live tenant) |
 | N01 Anomaly detection | Yes | T2 (synthetic) | Real fault data |
 | N02 Automation | Yes | T2 | — |

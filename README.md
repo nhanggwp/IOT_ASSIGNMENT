@@ -36,15 +36,16 @@ a real ESP32 changes the device, not one line of backend logic.
 |---|---|
 | Tests | **295 passing**, 0 failing |
 | Firmware | Compiles for **8 board/peripheral combinations** |
-| Hardware | **None connected.** Every GPIO is an unverified placeholder. |
-| CoreIOT | **Live tenant reached.** MQTT CONNACK + QoS-1 PUBACKs, HTTPS telemetry 200, bridge forwarded 21 frames in 80 s. Platform-to-gateway RPC still untriggered |
+| Hardware | **Sensor node runs on a real Yolo UNO.** DHT20, LDR and PIR all report `ok` with live values. Actuator pins still unverified |
+| CoreIOT | **Live tenant, end to end.** Dashboard shows the real board's readings; platform RPC reaches the gateway (`rpc_received` 3) |
 | PhoWhisper | Run: mean WER **0.125** on 8 commands (synthetic TTS, never a human voice). Best of four models measured — medium, wav2vec2 and whisper-large-v3-turbo all scored worse |
 | DeepSeek | Verified with a **real API call** |
 
 `docs/TECHNOLOGY_COVERAGE.md` states the verification tier of every requirement.
-No part of this project is verified on physical hardware yet, and the
-documentation says so everywhere it matters. CoreIOT is the exception: that
-one is now measured against the live platform, not asserted.
+The sensor path and CoreIOT are measured, not asserted. Everything
+actuator-side is still unrun, and the documentation says so everywhere it
+matters. Real hardware found four bugs the 295 tests could not — they are
+listed in `docs/TEST_RESULTS.md`.
 
 ---
 

@@ -35,22 +35,45 @@ ThingsBoard **device API** and appears on the platform as a single device.
 > `self._ever_connected` (`gateway/homepilot_gateway/coreiot/client.py:90`), so
 > it can only be `true` because a real broker accepted the connection.
 >
-> **Still unverified: RPC down from the platform.** `rpc_received` is `0`. The
-> inbound *path* is proven by the attributes response above, and the method
-> table is tested against a local broker, but no CoreIOT RuleChain or widget
-> has actually called `setLightState` — triggering one needs tenant
-> credentials, not a device token. Do that with the widget below and
-> `rpc_received` will climb.
+> **Platform-to-gateway RPC also works.** Three calls issued from the tenant
+> reached `CoreIotBridge` and `rpc_received` went 0 → 3:
+>
+> | Call | Result |
+> |---|---|
+> | `getValue` | `success: true`, returned the real device's light/fan state |
+> | `rebootEverything` | refused: `unsupported RPC method`, with the supported list — the closed method table holds against the live platform |
+> | `setLightState` | reached the gateway, then `timeout: no acknowledgement from esp32-controller-01 within 6.0s` |
+>
+> That last line is the honest state of things: the command path is proven as
+> far as the gateway, and no further, because no controller node is wired yet.
+> Nothing physical has been switched on by CoreIOT.
 >
 > One device token is **not** tenant access. It can publish telemetry and
 > attributes for its own device and nothing else; it cannot read the tenant,
-> create dashboards, or call RPC.
+> create dashboards, or call RPC — those need a tenant login.
 >
-> **Dashboard and RuleChain JSON are deliberately not included.** Importable
-> dashboard and rule-chain formats are version-specific, and inventing one that
-> looks plausible but does not import would waste more time than it saves. The
-> widget configuration below is described in terms of what to click, which is
-> stable across versions.
+> **On dashboard JSON.** Importable dashboard formats are version-specific, so
+> this repository still ships none — inventing one that looks plausible and
+> does not import would waste more time than it saves.
+>
+> The dashboard that now exists in the tenant was not invented either. It was
+> built by reading an existing dashboard out of the same tenant
+> (`GET /api/tenant/dashboards`, then `GET /api/dashboard/{id}`), taking the
+> widget objects from it as templates, and retargeting them at the HomePilot
+> device. That way every field came from a dashboard this CoreIOT version had
+> already accepted. The widget types it uses, should you want to rebuild it by
+> hand:
+>
+> | Widget | `typeFullFqn` | Bound to |
+> |---|---|---|
+> | Value cards (×4) | `system.cards.value_card` | `temperature_c`, `humidity_pct`, `light_lux_est`, `motion` |
+> | Chart | `system.time_series_chart` | `temperature_c` + `humidity_pct` |
+> | Switches (×2) | `system.single_switch` | RPC `setLightState`, `setFanState` |
+>
+> For a switch, the method name lives at
+> `config.settings.onUpdateState.executeRpc.method` (and the matching
+> `offUpdateState`). Point it at a method `CoreIotBridge` actually supports —
+> the bridge refuses anything else by design.
 
 ---
 
