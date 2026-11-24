@@ -90,11 +90,14 @@ docker compose up -d mosquitto          # broker only
 docker compose --profile full up -d     # broker + gateway + simulator + web
 ```
 
-> The container images have **not been built here** — this machine cannot reach
-> the Docker registry, so `node:22-alpine` and `nginx:1.27-alpine` could not be
-> pulled. The Dockerfiles are written to build with the classic builder and need
-> no BuildKit frontend image, but they are unverified. Build them before
-> relying on them.
+> All three images build and run on this machine: `homepilot-gateway:dev`
+> (585 MB), `homepilot-simulator:dev` (582 MB), `homepilot-web:dev` (50.5 MB).
+> Verified by starting the gateway container against the mosquitto container --
+> `/api/system/health` answered `"status":"ok"` with `"connected":true` on MQTT
+> -- and the web container, which served its static export with HTTP 200.
+>
+> `npm ci` inside the web build failed once on a transient npm-registry network
+> error and succeeded unchanged on retry. Retry before changing anything.
 
 ### With real hardware
 

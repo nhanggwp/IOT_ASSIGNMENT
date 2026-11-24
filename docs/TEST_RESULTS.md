@@ -133,6 +133,11 @@ Written down because a test that has never failed has not proved much.
   `set_light(state=on, color=đỏ)` → acknowledged by the device.
 * No horizontal overflow at 375 px or desktop, measured in the browser.
 * `npm audit`: 0 vulnerabilities (after moving off Next 15.1.6).
+* **All three container images build, and two were run and called.** The
+  gateway container reached the mosquitto container and answered
+  `/api/system/health` with `"status":"ok"` and `"connected":true`; the web
+  container served its static export with HTTP 200 (20844 bytes). The
+  simulator image builds but was not run as a container.
 
 ---
 
@@ -150,8 +155,6 @@ This is the important half.
   accuracy on real Vietnamese speech is unknown; the tests use a deterministic
   stand-in and verify the *pipeline*, not the model.
 * **Anomaly numbers are synthetic.** See above.
-* **The Docker images have not been built.** This machine cannot reach the
-  Docker registry.
 * **No load, soak or multi-device testing.** One virtual device at a time.
 * **No security testing.** The development posture is anonymous MQTT, no TLS,
   no gateway authentication.

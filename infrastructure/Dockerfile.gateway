@@ -46,7 +46,17 @@ FROM python:3.11-slim AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PATH="/opt/venv/bin:$PATH"
+    PATH="/opt/venv/bin:$PATH" \
+    DATABASE_PATH=/data/homepilot.db \
+    STT_UPLOAD_DIR=/data/uploads \
+    ANOMALY_MODEL_PATH=/app/ai/models/anomaly_iforest.joblib
+
+# These three paths are defaults of the IMAGE, not just of compose. Settings
+# derive their fallbacks from the repository root, which does not exist in an
+# installed package: inside the image that resolves to a directory under
+# site-packages that uid 10001 cannot create, and the app dies during lifespan
+# with PermissionError before it ever serves. Compose overrides these anyway;
+# setting them here is what makes a bare `docker run` work too.
 
 # curl is not installed: the compose healthcheck uses urllib from the venv, so
 # the image needs no extra package to be probe-able.
