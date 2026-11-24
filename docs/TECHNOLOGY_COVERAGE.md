@@ -15,8 +15,15 @@ the thing this document exists to prevent.
 
 > **The sensor path is T1 as of 2026-11-24**: an OhStem Yolo UNO with DHT20,
 > LDR and PIR has been flashed and observed publishing real readings that the
-> gateway ingests and forwards to CoreIOT. Everything actuator-side -- LED,
-> fan, LCD, and the controller node's pins -- is still T3, and says so.
+> gateway ingests and forwards to CoreIOT.
+>
+> **The command path is T1 as far as the controller, and no further.** A second
+> board (Yolo:Bit S3) runs the controller firmware, and commands from the web
+> UI, from a CoreIOT dashboard switch and from a CoreIOT rule chain all arrive
+> and come back acknowledged with the board's own boot-relative timestamp. But
+> an acknowledgement is the firmware saying it set the pin. **No actuator has
+> been observed physically responding** -- the fan does not spin -- so the LED,
+> fan and LCD themselves stay T3, and say so.
 
 ---
 
@@ -171,9 +178,12 @@ not been downloaded or run here; the `stt` extra pulls several gigabytes.
 
 ### T13 — CoreIOT platform
 
-**Tier: T2.** Promoted from T3 on 2026-11-24: the gateway has now connected to
-the live `app.coreiot.io` tenant, so "never run against the thing it targets"
-no longer applies.
+**Tier: T2, and the platform → controller command path is T1.** Promoted from
+T3 on 2026-11-24: the gateway has now connected to the live `app.coreiot.io`
+tenant, so "never run against the thing it targets" no longer applies. Later
+the same day a command issued by the platform was acknowledged by a physical
+ESP32, which is T1 for that path. What stays T3 is the actuator's *physical
+effect* — the fan motor does not spin (`docs/HARDWARE_TESTING.md`).
 
 ThingsBoard device API: telemetry, attributes and an RPC request/response
 round trip. The RPC method table is **closed** — an unknown method is refused
@@ -195,9 +205,30 @@ renders the real board's readings, and RPC calls issued by the platform reach
 `CoreIotBridge` (`rpc_received` 0 → 3). `getValue` returned real device state;
 an unknown method was refused with the supported list, against the live
 platform rather than a local broker.
-*Not verified:* **an actuator actually moving.** `setLightState` reaches the
-gateway and then times out waiting for a controller node, because none is
-wired. See `docs/COREIOT_SETUP.md`.
+*Also verified, platform-side automation (the rule engine):* a rule chain
+built in the live tenant — `docs/coreiot/rulechain-homepilot-smart-rules.json`
+— decides two things without the browser open, and both were observed firing on
+real sensor readings at 32 °C ambient:
+
+| Rule | Observed |
+|---|---|
+| `temperature_c > 30` → alarm `High temperature` (MAJOR) → RPC `setFanState true` | 4 transitions, each `ack_status: applied`, ~0.5 s alarm → command |
+| the same alarm → WEB notification to the tenant admin | delivered: *"Thiet bi IOT_Assignment: nhiet do 32.03 do C, vuot nguong 30 do..."* — a real measured value, substituted |
+| `motion == true && light_raw < 500` → alarm `Motion in the dark` (MINOR) → RPC `setLightState true` | fired, `ack_status: applied` |
+| one command per transition rather than per telemetry burst | 335 telemetry messages produced 11 RPCs |
+
+The schema was read out of the running platform before anything was written —
+component descriptors for every node class, and a stock notification template
+for the placeholder syntax — rather than guessed. Two findings that cost real
+time are written down in `docs/COREIOT_SETUP.md` section 6: a notification
+node's `templateId` is an entity-id object and a bare UUID string fails only at
+node start, and `debugMode` is ignored in favour of `debugSettings`, whose
+window the platform silently clamps.
+
+*Not verified:* **an actuator actually moving.** A command from the platform now
+reaches the controller and is acknowledged, but `ack_status: applied` is the
+ESP32 reporting that it set the pin — not a measurement of airflow or light.
+See `docs/COREIOT_SETUP.md` and `docs/HARDWARE_TESTING.md`.
 
 ---
 
@@ -247,6 +278,6 @@ Vietnamese through the assistant — which routes through the confirmation gate.
 | T10 Dashboard | Yes | T2 | — (no hardware dependency) |
 | T11 LLM | Yes | T2 + live call | — |
 | T12 Vietnamese STT | Yes | T3 | Model download; real speech |
-| T13 CoreIOT | Yes | **T2** | — (telemetry, dashboard and RPC all run against the live tenant) |
+| T13 CoreIOT | Yes | **T2** (command path to the controller **T1**) | — (telemetry, dashboard, RPC and a rule chain with threshold alarms + notifications all run against the live tenant; the fan motor still does not spin) |
 | N01 Anomaly detection | Yes | T2 (synthetic) | Real fault data |
 | N02 Automation | Yes | T2 | — |

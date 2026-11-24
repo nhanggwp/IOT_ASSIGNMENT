@@ -1,0 +1,26 @@
+{
+  "name": "HomePilot - nhiet do vuot nguong",
+  "notificationType": "GENERAL",
+  "configuration": {
+    "deliveryMethodsTemplates": {
+      "WEB": {
+        "method": "WEB",
+        "enabled": true,
+        "body": "Thiet bi ${deviceName}: nhiet do ${temperature_c} do C, vuot nguong 30 do. Quat da duoc bat tu dong.",
+        "subject": "HomePilot: nhiet do vuot nguong",
+        "additionalConfig": {
+          "actionButtonConfig": {
+            "enabled": false
+          },
+          "icon": {
+            "enabled": false
+          }
+        }
+      }
+    },
+    "attachReport": false,
+    "reportTemplateId": null,
+    "userId": null,
+    "timezone": null
+  }
+}

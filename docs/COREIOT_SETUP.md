@@ -48,6 +48,16 @@ ThingsBoard **device API** and appears on the platform as a single device.
 > far as the gateway, and no further, because no controller node is wired yet.
 > Nothing physical has been switched on by CoreIOT.
 >
+> **Update, later the same day.** A controller node is now wired, and the two
+> paragraphs above are out of date in the gateway's favour. Commands issued
+> from the tenant — a dashboard switch, and the rule chain in section 6 — reach
+> the ESP32 and come back acknowledged (`ack_status: applied`), with the
+> acknowledgement carrying the controller's own boot-relative timestamp, so a
+> real device answered. The fan motor still does not physically spin: the
+> controller sets the pin and says so, and the motor rail is the open question
+> in [HARDWARE_TESTING.md](HARDWARE_TESTING.md). An `applied` is the pin, not
+> the airflow.
+>
 > One device token is **not** tenant access. It can publish telemetry and
 > attributes for its own device and nothing else; it cannot read the tenant,
 > create dashboards, or call RPC — those need a tenant login.
@@ -207,7 +217,129 @@ which returns `{"success": true, "light": {...}, "fan": {...}, "online": ...}`.
 
 ---
 
-## 6. If it does not connect
+## 6. RuleChain: smart features decided on the platform
+
+Everything in sections 1–5 keeps the decisions in the gateway: CoreIOT stores
+telemetry and relays the switches a human presses. This section moves two
+decisions onto the platform, so the rule fires even with the browser closed.
+
+The chain is exported in this repo:
+
+- [`coreiot/rulechain-homepilot-smart-rules.json`](coreiot/rulechain-homepilot-smart-rules.json)
+- [`coreiot/notification-template-high-temperature.json`](coreiot/notification-template-high-temperature.json)
+
+### What it does
+
+```
+Root Rule Chain
+  Save Timeseries --Success--> [rule chain] HomePilot Smart Rules
+                                     |
+HomePilot Smart Rules                v
+  Vao: moi ban telemetry  (passthrough; the chain's entry point)
+    |-- Success --> Nhiet do > 30C                 msg.temperature_c > 30
+    |                 |-- True  --> Ghi so do vao metadata
+    |                 |                |-- Success --> Canh bao nhiet do cao   (alarm, MAJOR)
+    |                 |                                   |-- Created --> Soan lenh bat quat --> RPC setFanState true
+    |                 |                                   |-- Created --> Gui thong bao nhiet do   (WEB notification)
+    |                 |-- False --> Het nong: xoa canh bao
+    |                                  |-- Cleared --> Soan lenh tat quat --> RPC setFanState false
+    |
+    |-- Success --> Co chuyen dong va troi toi     msg.motion == true && msg.light_raw < 500
+                      |-- True  --> Chuyen dong khi troi toi  (alarm, MINOR)
+                      |                |-- Created --> Soan lenh bat den --> RPC setLightState true
+                      |-- False --> Sang lai: xoa canh bao
+```
+
+Two design points worth keeping:
+
+**The RPC hangs off `Created`, not off the filter.** Telemetry arrives every
+five seconds, and `temperature_c > 30` stays true for as long as the room is
+warm. Firing the RPC from the filter would send a `setFanState` every five
+seconds forever. `TbCreateAlarmNode` emits `Created` only on the
+false→true transition and `Updated` thereafter, so gating on `Created` turns a
+continuous condition into one command per transition. The alarm is the
+de-bounce, and it is also the thing the dashboard can show.
+
+**The reading is lifted into metadata before the alarm node.** After
+`TbCreateAlarmNode` the message *body* is the alarm, not the telemetry, so a
+notification template that asks for `$[temperature_c]` renders the placeholder
+literally — we watched it do exactly that. Metadata survives the node, so
+`Ghi so do vao metadata` copies the reading across and the template uses
+`${temperature_c}`.
+
+### Schema notes (found against the live platform, not guessed)
+
+A rule node's `type` is the fully-qualified Java class, and its configuration
+shape is whatever that class deserializes. Two things are not obvious:
+
+- `TbNotificationNode.templateId` is an **entity id object**, not a string:
+  `{"entityType": "NOTIFICATION_TEMPLATE", "id": "<uuid>"}`. A bare UUID string
+  is accepted by `POST /api/ruleChain/metadata` (HTTP 200) and then fails at
+  node start with `IllegalArgumentException: Can't convert value: ...`, which
+  surfaces only as an `ERROR`/`LC_EVENT` rule-node event and a
+  *"Rule node ... failed to start"* notification. `targets` in the same node is
+  a list of bare UUID strings.
+- `debugMode: true` on a node is ignored by this version. Debug is
+  `debugSettings: {"failuresEnabled": true, "allEnabledUntil": <epoch ms>}`,
+  and the platform **clamps** `allEnabledUntil` to roughly 15 minutes ahead —
+  so a request for an hour comes back shortened, and silently.
+
+### Reading the node events when a rule does not fire
+
+```bash
+GET /api/events/RULE_NODE/<nodeId>/ERROR?tenantId=<tenantId>&pageSize=20&page=0 \
+    &startTime=<ms>&endTime=<ms>&sortProperty=ts&sortOrder=DESC
+```
+
+`tenantId` is required (omitting it returns a 400 about the missing parameter),
+and the endpoint is `GET` — a `POST` answers 405. `LC_EVENT` carries start
+failures, `ERROR` the failures during processing.
+
+The user-facing inbox is `GET /api/notifications` — **plural**.
+`GET /api/notification` exists, answers 200, and returns an empty page, which
+looks exactly like "the notification was never sent". Pass
+`sortProperty=createdTime&sortOrder=DESC`; the default order is not by time.
+
+### Measured, 2026-11-24
+
+Live tenant, real sensor readings from the Yolo UNO sensor node, ambient
+temperature 32 °C:
+
+| Check | Result |
+|---|---|
+| Alarm `High temperature` created on `temperature_c` crossing 30 | **yes**, MAJOR, `ACTIVE_UNACK` |
+| `set_fan {"state": "on"}` reaching the gateway with `issued_by: coreiot` | **yes**, 4 transitions, every one `ack_status: applied` |
+| Latency alarm → command in the gateway's history | **~0.5 s** (alarm `startTs` 1795533471710, command `created_ts` 1795533472161) |
+| WEB notification delivered to the tenant admin inbox | **yes** — *"Thiet bi IOT_Assignment: nhiet do 32.03 do C, vuot nguong 30 do. Quat da duoc bat tu dong."* |
+| Placeholder substitution of a real measured value | **yes**, `32.03` is the reading that crossed the threshold |
+| Alarm `Motion in the dark` + `set_light {"state": "on"}`, `issued_by: coreiot` | **yes**, `ack_status: applied` |
+| One command per transition, not one per telemetry burst | **yes** — 335 telemetry messages, 11 RPCs |
+
+What this does **not** show: the fan motor does not physically spin yet (see
+[HARDWARE_TESTING.md](HARDWARE_TESTING.md) — the command path is proven to the
+controller's acknowledgement, the motor rail is not). `ack_status: applied` is
+the ESP32 saying it set the pin, not a measurement of airflow.
+
+### Re-importing the chain into another tenant
+
+`rulechain-homepilot-smart-rules.json` has the volatile fields removed (`id`,
+`createdTime`, `tenantId`, per-node `ruleChainId`), so **Rule chains → Import**
+accepts it. Two references inside it are tenant-specific and must be recreated
+first, then edited in the imported chain:
+
+| Node | Field | Points at |
+|---|---|---|
+| `Gui thong bao nhiet do` | `templateId` | the notification template in this folder |
+| `Gui thong bao nhiet do` | `targets` | a notification target; ours is the stock *Tenant administrators* |
+
+Then wire it in: open **Root Rule Chain**, add a *Flow → Rule chain* node
+pointing at it, and connect `Save Timeseries --Success-->` to that node. Doing
+it after `Save Timeseries` rather than in parallel means a rule never fires on
+a reading the platform failed to store.
+
+---
+
+## 7. If it does not connect
 
 | Symptom | Likely cause |
 |---|---|
@@ -218,7 +350,7 @@ which returns `{"success": true, "light": {...}, "fan": {...}, "online": ...}`.
 
 ---
 
-## 7. Security
+## 8. Security
 
 * The access token is a credential. It lives in `.env`, which is gitignored,
   and is passed to the container through compose's environment. It is never
