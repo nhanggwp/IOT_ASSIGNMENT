@@ -51,11 +51,35 @@ class Net {
 
   void begin(MessageHandler handler) {
     handler_ = handler;
+    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+      if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+        Serial.printf("[net] wifi: disconnected, reason=%u\n",
+                      (unsigned)info.wifi_sta_disconnected.reason);
+      } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+        Serial.printf("[net] wifi: connected, ip=%s rssi=%d\n",
+                      WiFi.localIP().toString().c_str(), WiFi.RSSI());
+      }
+    });
     WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
+    // This class owns retries. Driver auto-reconnect can race disconnect/begin
+    // and repeatedly abort association (AUTH_LEAVE), especially after a flash.
+    WiFi.setAutoReconnect(false);
     // Wi-Fi power save adds latency to inbound packets, which shows up as a
     // visible delay between tapping the dashboard and the light changing.
     WiFi.setSleep(false);
+#if defined(HP_WIFI_DIAGNOSTICS) && HP_WIFI_DIAGNOSTICS
+    const int networks = WiFi.scanNetworks();
+    bool targetFound = false;
+    for (int i = 0; i < networks; i++) {
+      if (WiFi.SSID(i) == cfg_.wifiSsid) {
+        targetFound = true;
+        Serial.printf("[net] wifi: target visible, channel=%d rssi=%d\n",
+                      WiFi.channel(i), WiFi.RSSI(i));
+      }
+    }
+    Serial.printf("[net] wifi: target found=%d, scan result=%d\n", targetFound, networks);
+    WiFi.scanDelete();
+#endif
     mqtt_.setServer(cfg_.mqttHost, cfg_.mqttPort);
     mqtt_.setCallback(trampoline);
     mqtt_.setBufferSize(MQTT_BUFFER_BYTES);
@@ -125,6 +149,7 @@ class Net {
  private:
   static constexpr size_t kMaxSubs = 4;
   static constexpr uint32_t kBackoffStartMs = 500;
+  static constexpr uint32_t kWifiBackoffStartMs = 10000;
   static constexpr uint32_t kBackoffCeilMs = 30000;
 
   void startWifi() {
@@ -173,7 +198,7 @@ class Net {
     }
 
     mqttBackoffMs_ = kBackoffStartMs;
-    wifiBackoffMs_ = kBackoffStartMs;
+    wifiBackoffMs_ = kWifiBackoffStartMs;
     reconnects_++;
     Serial.println("[net] mqtt: connected");
 
@@ -203,7 +228,7 @@ class Net {
 
   uint32_t lastWifiAttempt_ = 0;
   uint32_t lastMqttAttempt_ = 0;
-  uint32_t wifiBackoffMs_ = kBackoffStartMs;
+  uint32_t wifiBackoffMs_ = kWifiBackoffStartMs;
   uint32_t mqttBackoffMs_ = kBackoffStartMs;
 
   uint32_t published_ = 0;
