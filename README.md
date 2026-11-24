@@ -34,11 +34,11 @@ a real ESP32 changes the device, not one line of backend logic.
 
 | | |
 |---|---|
-| Tests | **291 passing**, 0 failing |
+| Tests | **295 passing**, 0 failing |
 | Firmware | Compiles for **8 board/peripheral combinations** |
 | Hardware | **None connected.** Every GPIO is an unverified placeholder. |
 | CoreIOT | Implemented, **never run against a live tenant** |
-| PhoWhisper | Implemented, **model not downloaded or run here** |
+| PhoWhisper | Run: mean WER **0.125** on 8 commands, but **synthetic TTS audio, never a human voice** |
 | DeepSeek | Verified with a **real API call** |
 
 `docs/TECHNOLOGY_COVERAGE.md` states the verification tier of every requirement.
@@ -147,7 +147,7 @@ dashboard falls back to its text box.
 ## Tests
 
 ```bash
-pytest -q                      # 291 tests
+pytest -q                      # 295 tests
 pytest -q tests/test_e2e.py    # the 10-step end-to-end flow
 ```
 
@@ -170,7 +170,7 @@ cover.
 | `simulator/` | Virtual ESP32 that is indistinguishable to the gateway |
 | `firmware/` | ESP32 sensor and controller nodes (PlatformIO) |
 | `frontend/` | Next.js dashboard (static export) |
-| `tests/` | 291 tests |
+| `tests/` | 295 tests |
 | `infrastructure/` | Docker compose, Dockerfiles, mosquitto config |
 | `scripts/` | Development helpers |
 

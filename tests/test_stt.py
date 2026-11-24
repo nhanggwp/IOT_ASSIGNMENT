@@ -225,3 +225,72 @@ class TestAudioPreparation:
         else:
             prepared, _ = PhoWhisperService()._prepare_audio(src)
             assert prepared != src
+
+
+class TestWavDecoding:
+    """`_read_wav_mono` is what keeps ffmpeg optional.
+
+    Handed a filename, the transformers ASR pipeline shells out to ffmpeg for
+    every file, a 16 kHz mono WAV included -- so the service reads the frames
+    itself and passes samples. If this regressed, the documented "send 16 kHz
+    mono WAV instead" fallback would quietly stop working on any machine
+    without ffmpeg, which is exactly the machine the fallback exists for.
+    """
+
+    @staticmethod
+    def _write(path: Path, *, channels: int, width: int, frames: bytes, rate: int = 16_000) -> Path:
+        import wave
+
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(channels)
+            w.setsampwidth(width)
+            w.setframerate(rate)
+            w.writeframes(frames)
+        return path
+
+    def test_16bit_mono_is_scaled_to_unit_range(self, tmp_path: Path) -> None:
+        import struct
+
+        peaks = [0, 32767, -32768, 16384]
+        wav = self._write(
+            tmp_path / "a.wav", channels=1, width=2,
+            frames=b"".join(struct.pack("<h", v) for v in peaks),
+        )
+        got = PhoWhisperService._read_wav_mono(wav)
+
+        assert len(got) == len(peaks)
+        assert str(got.dtype) == "float32"
+        assert got.max() <= 1.0 and got.min() >= -1.0
+        assert got[0] == pytest.approx(0.0)
+        assert got[1] == pytest.approx(1.0, abs=1e-4)
+        assert got[2] == pytest.approx(-1.0)
+        assert got[3] == pytest.approx(0.5)
+
+    def test_stereo_is_downmixed_to_one_channel(self, tmp_path: Path) -> None:
+        import struct
+
+        # Two frames, L/R per frame: (1.0, -1.0) averages to 0, (0.5, 0.5) stays.
+        frames = struct.pack("<hhhh", 32767, -32768, 16384, 16384)
+        wav = self._write(tmp_path / "s.wav", channels=2, width=2, frames=frames)
+        got = PhoWhisperService._read_wav_mono(wav)
+
+        assert len(got) == 2, "a 2-channel file must collapse to one sample per frame"
+        assert got[0] == pytest.approx(0.0, abs=1e-4)
+        assert got[1] == pytest.approx(0.5)
+
+    def test_8bit_is_recentred_not_treated_as_signed(self, tmp_path: Path) -> None:
+        # 8-bit WAV is unsigned with silence at 128, so a naive signed read
+        # would turn silence into full-scale noise.
+        wav = self._write(tmp_path / "e.wav", channels=1, width=1, frames=bytes([128, 255, 0]))
+        got = PhoWhisperService._read_wav_mono(wav)
+
+        assert got[0] == pytest.approx(0.0)
+        assert got[1] == pytest.approx(0.9921875)
+        assert got[2] == pytest.approx(-1.0)
+
+    def test_unsupported_width_is_refused_clearly(self, tmp_path: Path) -> None:
+        from homepilot_ai.stt import STTError
+
+        wav = self._write(tmp_path / "w.wav", channels=1, width=3, frames=b"\x00\x00\x00")
+        with pytest.raises(STTError, match="24-bit"):
+            PhoWhisperService._read_wav_mono(wav)

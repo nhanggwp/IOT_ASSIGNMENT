@@ -1,7 +1,7 @@
 # Test results
 
 ```
-291 passed in 390.37s (0:06:30)
+295 passed in 466.35s (0:07:46)
 ```
 
 Run with `pytest -q` on macOS 14 (Darwin 24.6.0), Python 3.13, against a real
@@ -14,7 +14,7 @@ in-process `amqtt` broker. No failures, no errors, no warnings.
 | `test_ml.py` | 43 | Anomaly detection: plausibility rules, forest, measured recall |
 | `test_llm.py` | 37 | DeepSeek tool loop, confirmation gate, round budget, provider errors |
 | `test_automation.py` | 30 | Condition DSL, edge triggering, three-valued evaluation |
-| `test_stt.py` | 26 | Upload limits, formats, deletion of audio, unavailable path |
+| `test_stt.py` | 30 | Upload limits, formats, deletion of audio, unavailable path, ffmpeg-free WAV decoding |
 | `test_api.py` | 24 | REST surface, 202-on-unacknowledged, audit trail |
 | `test_websocket.py` | 12 | Snapshot, fan-out, disconnect isolation, slow-consumer drop |
 | `test_mqtt_integration.py` | 12 | QoS 1, retained state, wildcards, Last Will |
@@ -119,6 +119,9 @@ Written down because a test that has never failed has not proved much.
 | Four colour swatches previewed a hex the parser never produces (`vàng` drawn `#ffff00`, resolved `#ffdc00`) | `test_frontend_contract.py` |
 | Turning on a light whose stored colour was black left it reported "on" and physically dark | manual dashboard run |
 | 42 px horizontal overflow at 375 px — grid items' default `min-width: auto` | manual dashboard run |
+| `PhoWhisperService` passed a *filename* to the ASR pipeline, which shells out to ffmpeg for every file — so the documented "or send 16 kHz mono WAV" fallback could never work without ffmpeg | first real PhoWhisper run |
+| Gateway image created and chowned `/data` but never pointed the settings there, so a bare `docker run` died in lifespan with `PermissionError`; compose set the paths itself and hid it | first real container run |
+| Three YoloUNO pins (`FAN_PWM=15`, `FAN_DIR=16`, `PIR=13`) addressed GPIOs the board does not bring out to any header — the fan could never have run | checking the pins against OhStem's variant file |
 
 ---
 
@@ -141,6 +144,56 @@ Written down because a test that has never failed has not proved much.
 
 ---
 
+## Measured: PhoWhisper on Vietnamese commands
+
+`vinai/PhoWhisper-small`, CPU, through the project's own `PhoWhisperService`.
+
+**The audio is synthetic.** Eight command phrases were spoken by the macOS
+`Linh` (vi_VN) text-to-speech voice at 16 kHz mono. TTS is clean, evenly paced
+and free of room noise, so these numbers are an *upper bound*: they show the
+model and the pipeline work, and say nothing about a person speaking into a
+laptop in a room with a fan running.
+
+| Spoken | Recognised | WER |
+|---|---|---|
+| bật đèn | bật đèn. | 0.00 |
+| tắt đèn | tắt đèn. | 0.00 |
+| bật đèn màu đỏ | bật đèn màu đỏ. | 0.00 |
+| bật quạt | **bật quà.** | 0.50 |
+| tắt quạt | **tát quạt.** | 0.50 |
+| nhiệt độ phòng bao nhiêu | nhiệt độ phòng bao nhiêu. | 0.00 |
+| giảm độ sáng đèn xuống năm mươi phần trăm | giảm độ sáng đèn xuống năm mươi phần trăm. | 0.00 |
+| bật đèn màu xanh lá | bật đèn màu xanh lá. | 0.00 |
+
+Mean WER **0.125** over 8 utterances; 6 of 8 exact. Trailing full stops are
+not counted as errors -- the scorer compares alphanumeric words only.
+
+**Both errors land on the same word, `quạt`** -- one of the few nouns the
+system actually needs. That is the finding worth keeping: the voice path is
+weakest exactly where it matters.
+
+What happens downstream was then measured, not assumed, by posting the
+*recognised* strings to a gateway with a live DeepSeek key and a connected
+simulated device:
+
+| Sent to the assistant | Result |
+|---|---|
+| `bật quà.` | `set_fan(state=on)`, applied and acknowledged |
+| `tát quạt.` | attempt 1: **no tool call at all**; attempt 2: `set_fan(state=off)`, applied |
+
+So the LLM often recovers from a mis-transcription, **but not reliably**: the
+same input produced a different outcome on two consecutive calls at
+temperature 0.3. Voice is therefore a convenience path, not a dependable one.
+The dashboard already reflects this -- a transcript is placed in the composer
+for review and never auto-sent.
+
+Timing, same machine, CPU only:
+
+* model load: **676.8 s** first run (downloading ~1 GB), **6.2 s** from cache
+* inference: real-time factor **1.8 - 5.7**, i.e. slower than the audio is long
+
+---
+
 ## What these tests do **not** prove
 
 This is the important half.
@@ -151,9 +204,9 @@ This is the important half.
 * **CoreIOT has never connected to a live tenant.** The 50 tests prove the
   payload shapes and the RPC table against a local broker, not that
   `app.coreiot.io` accepts them. `verified_against_live_platform` is `false`.
-* **PhoWhisper has not been run.** The model was never downloaded. Transcription
-  accuracy on real Vietnamese speech is unknown; the tests use a deterministic
-  stand-in and verify the *pipeline*, not the model.
+* **PhoWhisper has not heard a human.** The model now runs (see below), but
+  only on text-to-speech audio. Accuracy on real Vietnamese speech, in a room,
+  over a laptop microphone, is still unknown and will be worse.
 * **Anomaly numbers are synthetic.** See above.
 * **No load, soak or multi-device testing.** One virtual device at a time.
 * **No security testing.** The development posture is anonymous MQTT, no TLS,
@@ -165,7 +218,7 @@ This is the important half.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                      # all 291
+pytest -q                      # all 295
 pytest -q tests/test_e2e.py -s # the end-to-end flow, with its printout
 pytest -q tests/test_ml.py -s  # the measured anomaly numbers
 

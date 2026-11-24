@@ -186,8 +186,15 @@ class PhoWhisperService:
 
     def _transcribe_blocking(self, wav_path: Path) -> str:
         assert self._pipeline is not None
+        # Pass samples, not a path. Handed a filename, the transformers ASR
+        # pipeline shells out to ffmpeg to decode it -- for *any* file, a 16 kHz
+        # mono WAV included. That would make ffmpeg a hard requirement and the
+        # "or upload 16 kHz mono WAV" fallback below a lie. By the time we get
+        # here _prepare_audio has guaranteed 16 kHz mono, so we can read the
+        # frames ourselves and hand over the array.
+        audio = self._read_wav_mono(wav_path)
         result = self._pipeline(
-            str(wav_path),
+            {"raw": audio, "sampling_rate": TARGET_SAMPLE_RATE},
             generate_kwargs={"language": self.language, "task": "transcribe"},
         )
         if isinstance(result, dict):
@@ -195,6 +202,30 @@ class PhoWhisperService:
         if isinstance(result, list) and result:
             return str(result[0].get("text", ""))
         return str(result)
+
+    @staticmethod
+    def _read_wav_mono(path: Path):
+        """Read a mono PCM WAV into float32 samples in [-1, 1].
+
+        Only the formats _prepare_audio can produce are supported, because
+        that is the only caller: 8-, 16- and 32-bit PCM, one channel.
+        """
+        import numpy as np  # noqa: PLC0415 - heavy, and only needed on this path
+
+        with wave.open(str(path), "rb") as w:
+            channels, width, frames = w.getnchannels(), w.getsampwidth(), w.readframes(w.getnframes())
+        if width == 2:
+            data = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+        elif width == 4:
+            data = np.frombuffer(frames, dtype="<i4").astype(np.float32) / 2147483648.0
+        elif width == 1:
+            # 8-bit WAV is unsigned, centred on 128.
+            data = (np.frombuffer(frames, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+        else:
+            raise STTError(f"unsupported WAV sample width: {width * 8}-bit")
+        if channels > 1:
+            data = data.reshape(-1, channels).mean(axis=1)
+        return data
 
     # -------------------------------------------------------- audio prep --
     def _prepare_audio(self, path: Path) -> tuple[Path, float | None]:
@@ -216,7 +247,8 @@ class PhoWhisperService:
         if not shutil.which("ffmpeg"):
             raise STTError(
                 f"cannot decode {path.suffix or 'this audio'}: ffmpeg is not installed. "
-                "Install it (brew install ffmpeg / apt install ffmpeg) or upload 16 kHz mono WAV."
+                "Install it (brew install ffmpeg / apt install ffmpeg), or send "
+                "16 kHz mono WAV, which is decoded without ffmpeg."
             )
 
         out = Path(tempfile.mkstemp(suffix=".wav", prefix="homepilot-stt-")[1])
