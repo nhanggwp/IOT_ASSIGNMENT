@@ -187,6 +187,28 @@ temperature 0.3. Voice is therefore a convenience path, not a dependable one.
 The dashboard already reflects this -- a transcript is placed in the composer
 for review and never auto-sent.
 
+### Prompt conditioning does not work on PhoWhisper
+
+Whisper can be biased toward an expected vocabulary by passing `prompt_ids`,
+which looked like a far cheaper fix for `quạt` than a larger model. It does
+nothing here.
+
+Tested twice, because "no improvement" and "never applied" are different
+findings and only one of them is about the idea:
+
+1. Through the `transformers` ASR pipeline: output byte-identical, including
+   punctuation, with the domain vocabulary, with an absurd prompt
+   (`ZZZQQQ XYLOPHONE BANANAPHONE`), and with `quạt` repeated eight times.
+   Identical output from an absurd prompt means the prompt is being dropped,
+   not that it failed to help.
+2. Calling `WhisperForConditionalGeneration.generate` directly with
+   `prompt_ids`, bypassing the pipeline: still byte-identical.
+
+So the mechanism is not reachable on this checkpoint -- VinAI's fine-tune
+appears not to carry it. Biasing the recogniser toward the command vocabulary
+would need a different approach (a rescoring pass, or fine-tuning); it is not
+a configuration change.
+
 Timing, same machine, CPU only:
 
 * model load: **676.8 s** first run (downloading ~1 GB), **6.2 s** from cache
