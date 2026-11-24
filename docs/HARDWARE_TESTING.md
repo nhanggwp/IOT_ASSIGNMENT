@@ -239,3 +239,40 @@ experience with these specific boards:
    payload is dropped with `telemetry did not fit its buffer -- not publishing`
    rather than being silently truncated.
 6. **The board not actually being a YoloUNO.** Compiles, runs, different chip.
+
+## 12. Yolo:Bit S3 as the separate controller
+
+The sensor node stays on the Yolo UNO. Use the controller's `yolobit_s3`
+environment for the Yolo:Bit S3 with 16 MB flash, not `yolo_uno_s3` or the
+classic ESP32 environment. The connected board's stock MicroPython runtime
+reported `Yolo:Bit with ESP32S3`, with P0 mapped to GPIO1, P14 to GPIO21,
+P19 to GPIO12 and P20 to GPIO11.
+
+- Connect the kit's **fan module, including its driver**, to shield port P0.
+  Its single SIG input is PWM on GPIO1; it has no direction input.
+- The optional external NeoPixel output is reserved on P14 / GPIO21.
+  There is no separate status LED output in this profile, so a status blink
+  cannot interfere with that data line. External lights still require their
+  own physical check before claiming they work.
+- The LCD I2C pins remain SDA/GPIO11 and SCL/GPIO12. An absent LCD does not
+  prevent fan operation.
+
+Copy `src/secrets_example.h` to `src/secrets.h` in `controller_node` and use
+the same Wi-Fi and broker as the working sensor. Keep the controller's
+distinct device ID `esp32-controller-01`.
+
+To enter the ROM loader, hold B, tap Reset and then release B. Holding B
+while reconnecting USB also works. Use `pio device list` to find the new
+USB JTAG/serial port; do not accidentally select the sensor node's port.
+
+Before replacing the original MicroPython image, save the full flash to
+`data/hardware-backups/` (gitignored). Then, from `firmware/controller_node`:
+
+```bash
+pio run -e yolobit_s3 -t upload --upload-port <controller-port>
+pio device monitor --port <controller-port> --baud 115200
+```
+
+Confirm the controller appears online in the gateway before testing fan
+on/off. A returned ACK confirms that the output was driven; a person still
+needs to confirm that the fan physically rotates and stops.
