@@ -244,3 +244,64 @@ class TestThingsBoardPayloadShapes:
         payload = telemetry_payload(SensorReadings(temperature_c=29.5))
         assert payload == {"temperature_c": 29.5}
         assert "humidity_pct" not in payload
+
+
+class TestSessionIdentityIsUnique:
+    """Two gateways against one broker must not evict each other.
+
+    An MQTT client id names a session. A second connection presenting the same
+    id displaces the first, which fires its will; the displaced client
+    reconnects and displaces the second in turn. Nothing in either process's
+    log names the cause -- each sees only its own reconnects -- while the
+    visible symptom is remote: a CoreIOT dashboard switch fails with "Request
+    timeout" because the RPC is routed to whichever session has just been
+    kicked, and every device flaps offline on the local broker at the same
+    time. Both clients therefore publish a stable identity but connect with a
+    per-process session id.
+    """
+
+    def test_coreiot_sessions_differ_between_processes(self):
+        from homepilot_gateway.coreiot.client import CoreIotClient
+
+        first, second = CoreIotClient(), CoreIotClient()
+        assert first.session_id != second.session_id
+        assert first.client_id == second.client_id
+
+    def test_coreiot_session_is_stable_for_one_client(self):
+        from homepilot_gateway.coreiot.client import CoreIotClient
+
+        client = CoreIotClient()
+        assert client.session_id == client.session_id
+        assert client.status()["session_id"] == client.session_id
+
+    @pytest.mark.asyncio
+    async def test_coreiot_session_is_the_id_sent_to_the_broker(self, monkeypatch):
+        """The unique id must reach paho, not merely exist on the dataclass."""
+        import homepilot_gateway.coreiot.client as module
+
+        seen: dict[str, object] = {}
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                seen.update(kwargs)
+
+            def __getattr__(self, name):  # username_pw_set, connect, loop_start
+                return lambda *a, **k: None
+
+        monkeypatch.setattr(module.mqtt, "Client", FakeClient)
+        client = module.CoreIotClient(access_token="token")
+        await client.start(wait_s=0.01)
+        assert seen["client_id"] == client.session_id
+        assert seen["client_id"] != client.client_id
+
+    def test_local_bridge_sessions_differ_but_identity_does_not(self):
+        from homepilot_gateway.mqtt.client import MqttBridge
+
+        first = MqttBridge(host="localhost", port=1883)
+        second = MqttBridge(host="localhost", port=1883)
+        assert first.session_id != second.session_id
+        # The published identity -- what the status topic and the LWT carry --
+        # must not drift, or every restart would look like a new gateway.
+        assert first.client_id == second.client_id == "homepilot-gateway"
+        assert first.stats()["client_id"] == "homepilot-gateway"
+        assert first.stats()["session_id"] == first.session_id

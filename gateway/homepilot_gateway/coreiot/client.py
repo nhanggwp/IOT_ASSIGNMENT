@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import threading
+from uuid import uuid4
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -65,6 +66,12 @@ class CoreIotClient:
     access_token: str = ""
     device_name: str = "HomePilot-Gateway"
     client_id: str = "homepilot-coreiot-bridge"
+    #: Session id actually sent to CoreIOT. Unique per process: CoreIOT, like
+    #: any MQTT broker, lets a second connection with the same client id evict
+    #: the first, and two gateways left running against one device token then
+    #: take turns being kicked. The visible symptom is a dashboard switch
+    #: failing with "Request timeout" while both gateways report themselves
+    #: healthy, because the RPC is routed to whichever session just died.
     keepalive: int = 60
 
     on_rpc: RpcHandler | None = None
@@ -76,6 +83,9 @@ class CoreIotClient:
     _rpc_received: int = field(default=0, init=False)
     _last_error: str | None = field(default=None, init=False)
     _ever_connected: bool = field(default=False, init=False)
+    session_id: str = field(
+        default_factory=lambda: f"homepilot-coreiot-bridge-{uuid4().hex[:8]}", init=False
+    )
 
     # --------------------------------------------------------------- state --
     @property
@@ -101,6 +111,7 @@ class CoreIotClient:
             "device_name": self.device_name,
             "telemetry_sent": self._telemetry_sent,
             "rpc_received": self._rpc_received,
+            "session_id": self.session_id,
             "last_error": self._last_error,
             "note": (
                 None
@@ -117,7 +128,7 @@ class CoreIotClient:
             return False
 
         self._loop = asyncio.get_running_loop()
-        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=self.client_id)
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=self.session_id)
         # ThingsBoard device auth: the access token is the MQTT username.
         client.username_pw_set(self.access_token)
         client.on_connect = self._on_connect

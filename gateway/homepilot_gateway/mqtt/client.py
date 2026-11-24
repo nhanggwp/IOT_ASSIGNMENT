@@ -16,6 +16,7 @@ import asyncio
 import logging
 import socket
 import threading
+from uuid import uuid4
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -54,6 +55,14 @@ class MqttBridge:
         self.host = host
         self.port = port
         self.client_id = client_id
+        # An MQTT client id names a *session*, not a device. Two gateways
+        # started against one broker with the same id evict each other in a
+        # loop: every eviction fires the other's will, so devices flap offline
+        # and commands time out, and nothing in either log names the cause --
+        # each process only sees its own reconnects. The published identity
+        # stays `client_id`; only the session id is made unique, once per
+        # process so a reconnect resumes rather than displaces itself.
+        self.session_id = f"{client_id}-{uuid4().hex[:8]}"
         self.keepalive = keepalive
 
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -75,7 +84,7 @@ class MqttBridge:
 
         self._client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
-            client_id=client_id,
+            client_id=self.session_id,
             protocol=mqtt.MQTTv311,
             clean_session=True,
         )
@@ -108,6 +117,7 @@ class MqttBridge:
             "host": self.host,
             "port": self.port,
             "client_id": self.client_id,
+            "session_id": self.session_id,
             "ever_connected": self._ever_connected,
             "connect_attempts": self._connect_attempts,
             "last_error": self._last_error,
