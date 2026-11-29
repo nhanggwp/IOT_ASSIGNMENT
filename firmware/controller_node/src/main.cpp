@@ -54,7 +54,12 @@
 
 using namespace homepilot;
 
+#ifdef HP_OTA_MINOR
+#include "controller_ota.h"
+static constexpr const char* FIRMWARE_VERSION = ota::version;
+#else
 static constexpr const char* FIRMWARE_VERSION = "controller-0.4.0";
+#endif
 
 // ------------------------------------------------------------ local rules --
 // The rules that run on this node from ESP-NOW sensor data alone, with no
@@ -441,7 +446,12 @@ static void onMqttMessage(const char* topic, const uint8_t* payload, unsigned in
 // ------------------------------------------------------------- ESP-NOW rx --
 // Runs on the Wi-Fi task: copy, then wake task_rules, which evaluates the rules
 // and sends the reply. Nothing slow and no peer-table changes happen here.
+#if ESP_IDF_VERSION_MAJOR >= 5
 static void onEspNowRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+  const uint8_t* peerMac = info ? info->src_addr : nullptr;
+#else
+static void onEspNowRecv(const uint8_t* peerMac, const uint8_t* data, int len) {
+#endif
   if (!espnow::isFrame(data, len, espnow::FRAME_SENSOR, sizeof(espnow::SensorFrame))) {
     g_espnowBad++;
     return;  // another group's broadcast, or a version we do not speak
@@ -459,8 +469,8 @@ static void onEspNowRecv(const esp_now_recv_info_t* info, const uint8_t* data, i
   g_peerLastMs = now;
   g_espnowRx++;
 
-  if (!g_peerKnown && !g_peerMacPending && info != nullptr) {
-    memcpy(g_peerMac, info->src_addr, 6);
+  if (!g_peerKnown && !g_peerMacPending && peerMac != nullptr) {
+    memcpy(g_peerMac, peerMac, 6);
     g_peerMacPending = true;
   }
   if (g_rulesTask != nullptr) xTaskNotifyGive(g_rulesTask);
@@ -1067,6 +1077,9 @@ void setup() {
   });
   g_http.begin();
 
+#ifdef HP_OTA_MINOR
+  ota::start();
+#endif
   xTaskCreatePinnedToCore(task_actuator, "actuator", 4096, nullptr, 3, nullptr, 1);
   // Priority 3, above HTTP: the motion rule is the reaction a person waits on.
   xTaskCreatePinnedToCore(task_rules, "rules", 4096, nullptr, 3, &g_rulesTask, 1);

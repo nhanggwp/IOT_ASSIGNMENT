@@ -202,3 +202,8 @@ cover.
 * The development posture — anonymous MQTT, no TLS, no gateway auth — is for a
   trusted lab network only. `docs/ARCHITECTURE.md` lists what to change before
   anything leaves it.
+
+### T14 · Controller firmware update over Wi-Fi
+
+See [CoreIOT OTA setup and hardware demo](docs/coreiot/OTA_T14.md) for the
+ESP32 controller (esp32dev profile), the two PlatformIO builds and the evidence to collect.
