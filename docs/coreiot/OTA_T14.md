@@ -94,3 +94,20 @@ Trong mẫu báo cáo, điền T14 ở bảng phân công, bảng tự đánh gi
 - [ThingsBoard – OTA Updates](https://thingsboard.io/docs/user-guide/ota-updates/)
 - [ThingsBoard – HTTP Device API](https://thingsboard.io/docs/reference/http-api/)
 - [Espressif – OTA API](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html)
+
+## Chuẩn bị cấu hình trước khi demo
+
+Cấu hình chạy thực tế được lưu trong
+`firmware/controller_node/src/secrets.h` trên máy của người nạp board.
+
+- Nếu chưa có `secrets.h`, sao chép từ `secrets_example.h`.
+- Nếu đã có `secrets.h`, bổ sung các macro OTA còn thiếu từ file mẫu.
+- `HP_WIFI_SSID` và `HP_WIFI_PASSWORD` là thông tin Wi-Fi của ESP32.
+- `HP_MQTT_HOST` là IP LAN của máy chạy broker MQTT của nhóm.
+- `HP_OTA_HOST` là hostname CoreIOT, ví dụ `app.coreiot.io`.
+- `HP_OTA_TOKEN` là access token của device controller trên CoreIOT.
+
+Repo đã bỏ qua `secrets.h` bằng `.gitignore`. Chỉ commit cấu hình mẫu.
+
+Khi kiểm thử, ghi lại phiên bản trước và sau cập nhật, trạng thái
+`UPDATED` trên CoreIOT và thời gian cập nhật thực tế.
