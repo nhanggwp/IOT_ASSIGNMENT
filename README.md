@@ -36,7 +36,7 @@ a real ESP32 changes the device, not one line of backend logic.
 |---|---|
 | Tests | **319 passing**, 1 skipped, 0 failing |
 | Firmware | Compiles for **8 board/peripheral combinations** |
-| Hardware | **Both nodes run on real boards.** Sensor node on a Yolo UNO: DHT20, LDR and PIR all reporting live values. Controller node on a Yolo:Bit S3: commands arrive and are acknowledged, and it reports the pins it compiled with. **No actuator has been seen moving** — the fan does not spin yet |
+| Hardware | **Both nodes run on real boards.** Sensor node on a Yolo UNO: DHT20, LDR and PIR all reporting live values. Controller node on a Yolo:Bit S3: commands arrive and are acknowledged, and it reports the pins it compiled with. **The fan has been seen spinning**, switched on by the ESP-NOW local rule; the LED module is not plugged in yet |
 | CoreIOT | **Live tenant, end to end.** Dashboard shows the real board's readings; a rule chain on the platform raises an alarm at 30 °C, sends a notification carrying the measured value, and issues the fan command itself — the controller acknowledges it |
 | PhoWhisper | Run: mean WER **0.125** on 8 commands (synthetic TTS, never a human voice). Best of four models measured — medium, wav2vec2 and whisper-large-v3-turbo all scored worse |
 | DeepSeek | Verified with a **real API call** |

@@ -288,8 +288,14 @@ Both joined the same 2.4 GHz access point (channel 1). Numbers are from a
 
 Not yet done on this run: R1/R2 (needs someone to cover the LDR and wave at
 the PIR — nobody was at the bench; the LED module is also not plugged in yet)
-and R4 (needs the room below 28 °C). The fan *state* follows the rules; whether
-the motor physically spins is the open power question in §8 / §12.
+and R4 (needs the room below 28 °C).
+
+**Fan physically spinning, driven by the local rule.** Later the same session
+the fan was seen turning at the bench while `/status` read `fan: on, speed 100,
+fan_owner: rule, last_rule: hot_fan_on` with the sensor at 32.02 °C — so the
+motor responds, and the rule that switched it on ran over ESP-NOW with no
+gateway decision involved. This closes the "fan does not spin" question of §12
+for this setup.
 
 ESP-NOW rides on the Wi-Fi radio, so **both nodes must be on the same Wi-Fi
 channel** — joining the same access point does that. If one node cannot join

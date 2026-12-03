@@ -25,7 +25,7 @@ Named V1–V4 so they cannot be mistaken for course codes.
 
 | Code | Item | Points | Level | What is still missing |
 |---|---|---|---|---|
-| T06 | ESP-NOW | 1.5 | **V1** | R1/R2 (motion + dark) and R4 not yet exercised at the bench |
+| T06 | ESP-NOW | 1.5 | **V1** (fan driven by a local rule seen spinning) | R1/R2 (motion + dark) and R4 not yet exercised at the bench |
 | T07 | On-device web server (local display and control) | 1.0 | **V1** | — |
 | T08 | Local IoT Gateway (PC) | 1.0 | **V1** | — |
 | T09 | AI on the Gateway | 1.0 | V2 for the upstream half; detector V2 on **synthetic** data | Verdict keys seen on the live tenant |
@@ -67,10 +67,12 @@ peer discovery and the switch to unicast; `sent=105 replies=104 send_fail=0
 bad=0`; RTT median 4 ms, p95 9 ms, max 17 ms; with the MQTT broker stopped
 for 91 s the link carried on (46 replies, median 4 ms); and R3 (`31.8 °C >
 30 °C → fan ON`) fired on the controller before either board had joined Wi-Fi.
+*Physical effect observed:* with the controller reporting `fan: on, speed 100,
+fan_owner: rule, last_rule: hot_fan_on` (sensor at 32.02 °C), the fan motor was
+seen spinning at the bench — the whole chain sensor → ESP-NOW → local rule →
+fan ran without the gateway deciding anything.
 *Not yet exercised:* R1/R2 (needs someone at the PIR and LDR; the LED module is
-not plugged in yet) and R4 (needs the room under 28 °C). The fan *state* follows
-the rules; the motor spinning is the open power question under T08's
-supporting notes below.
+not plugged in yet) and R4 (needs the room under 28 °C).
 
 ---
 
@@ -128,14 +130,14 @@ returns the last good value on failure. Seen once: a single `ldr: fault` at
 ~4087–4089 (near full scale), which is worth re-checking with the connector
 reseated before trusting the light rule.
 
-**Controller actuators** (command path V1, physical effect unverified): the
+**Controller actuators** (command path V1; fan V1, light and LCD unobserved): the
 Yolo:Bit S3 acks commands from the web UI, CoreIOT dashboard and RuleChain.
 `/status` reports the pins it compiled with (`fan_pwm: 1`, `ws2812: 21`,
-`i2c_sda: 11`, `i2c_scl: 12`) and `fan_pwm_attached: true`. **No actuator has
-been observed physically responding**; the fan motor does not spin and the
-external supply (breakout VIN +5–9 V) is the suspect. The fan pin drives a
-driver input, never a motor (`docs/HARDWARE_WIRING.md`). The LED module is not
-plugged in yet.
+`i2c_sda: 11`, `i2c_scl: 12`) and `fan_pwm_attached: true`. **The fan has been
+observed spinning** (2026-12-03) while the firmware reported it on — earlier
+runs, where it did not, are recorded in `docs/HARDWARE_TESTING.md` §12. The fan
+pin drives a driver input, never a motor (`docs/HARDWARE_WIRING.md`). The LED
+module is not plugged in yet, so the light remains unobserved.
 
 **Automation DSL** (V2): `{all|any|not|{metric, op, value}}` with edge
 triggering, three-valued evaluation and a re-trigger window.
