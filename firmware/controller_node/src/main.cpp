@@ -682,6 +682,59 @@ static void httpRules() {
   httpStatus();
 }
 
+// ---- / : the on-device page (T07) ----------------------------------------
+// A self-contained page served from flash: no CDN, no gateway, no internet,
+// so it still works when the router has no uplink. It only calls the JSON
+// endpoints below, so the page and a curl user see the same state. Colours
+// and shapes follow the HomePilot design system; the fonts fall back to the
+// system ones because the board serves no font files.
+static const char kIndexHtml[] PROGMEM = R"HTML(<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HomePilot controller</title><style>
+:root{--mist:#C9E1E6;--surface:#EBF2F2;--ink:#23232D;--cyan:#09EFF8;--purple:#4F18E9;--pink:#E31665}
+*{box-sizing:border-box}body{margin:0;background:var(--mist);color:var(--ink);font:16px "DM Sans",system-ui,sans-serif;padding:20px}
+h1,h2{font-family:Fraunces,Georgia,serif;font-weight:600;margin:0 0 12px}h1{font-size:28px}h2{font-size:20px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));max-width:960px}
+.card{background:var(--surface);border-radius:30px;padding:24px}
+.metric{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--mist)}
+.metric b{font-size:20px}.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+button{min-height:48px;min-width:96px;padding:0 24px;border:0;border-radius:999px;font-weight:600;font-size:16px;font-family:inherit;cursor:pointer;color:#fff;background:var(--purple)}
+button.off{background:var(--ink)}button.alt{background:var(--pink)}
+.pill{display:inline-block;padding:4px 14px;border-radius:999px;background:var(--ink);color:#fff;font-size:14px}
+.pill.on{background:var(--cyan);color:var(--ink)}input[type=range]{width:100%;height:48px;accent-color:var(--purple)}
+#err{color:var(--pink);min-height:20px}small{opacity:.7}
+</style></head><body>
+<h1>HomePilot controller</h1><p><small id="meta">loading...</small></p><p id="err"></p>
+<div class="grid">
+<div class="card"><h2>Cảm biến (ESP-NOW)</h2>
+<div class="metric">Nhiệt độ<b id="t">-</b></div><div class="metric">Độ ẩm<b id="h">-</b></div>
+<div class="metric">Ánh sáng (raw)<b id="l">-</b></div><div class="metric">Chuyển động<b id="m">-</b></div>
+<div class="metric">Khung gần nhất<b id="age">-</b></div></div>
+<div class="card"><h2>Đèn <span id="ls" class="pill">-</span></h2>
+<div class="row"><button onclick="go('/light?state=on')">Bật</button><button class="off" onclick="go('/light?state=off')">Tắt</button></div></div>
+<div class="card"><h2>Quạt <span id="fs" class="pill">-</span></h2>
+<input type="range" id="sp" min="0" max="100" value="100" onchange="go('/fan?state=on&speed='+this.value)">
+<div class="row"><button onclick="go('/fan?state=on&speed='+sp.value)">Bật</button><button class="off" onclick="go('/fan?state=off')">Tắt</button></div></div>
+<div class="card"><h2>Luật cục bộ <span id="rs" class="pill">-</span></h2><p><small id="rl">-</small></p>
+<div class="row"><button onclick="go('/rules?enabled=1')">Bật luật</button><button class="off" onclick="go('/rules?enabled=0')">Tắt luật</button><button class="alt" onclick="go('/rules?release=1')">Trả quyền</button></div></div>
+</div><script>
+const $=i=>document.getElementById(i);
+function pill(e,on){e.textContent=on?'ON':'OFF';e.className='pill'+(on?' on':'')}
+function show(s){const p=s.espnow_peer||{};
+$('t').textContent=p.temperature_c!=null?p.temperature_c.toFixed(1)+' °C':'-';
+$('h').textContent=p.humidity_pct!=null?p.humidity_pct.toFixed(0)+' %':'-';
+$('l').textContent=p.age_ms>=0?p.light_raw:'-';$('m').textContent=p.age_ms>=0?(p.motion?'Có':'Không'):'-';
+$('age').textContent=p.age_ms>=0?(p.age_ms/1000).toFixed(1)+' s':'chưa có';
+pill($('ls'),s.light.state=='on');pill($('fs'),s.fan.state=='on');
+const r=s.local_rules;pill($('rs'),r.enabled);$('rl').textContent='Đã kích '+r.fired+' lần, gần nhất: '+r.last_rule;
+$('meta').textContent=s.device_id+' · '+s.firmware+' · '+s.ip+' · MQTT '+(s.mqtt_connected?'online':'offline')+' · uptime '+s.uptime_s+' s';$('err').textContent=''}
+async function go(u){try{const r=await fetch(u);show(await r.json())}catch(e){$('err').textContent='Mất kết nối tới board'}}
+go('/status');setInterval(()=>go('/status'),2000);
+</script></body></html>)HTML";
+
+static void httpIndex() { g_http.send_P(200, "text/html; charset=utf-8", kIndexHtml); }
+
 // ---- /pin: drive one GPIO for a bounded time, for bring-up only -----------
 //
 // Working out which connector a module is actually plugged into is otherwise a
@@ -1064,7 +1117,7 @@ void setup() {
                 (double)HP_RULE_COOL_C, (unsigned)(HP_RULE_LIGHT_IDLE_MS / 1000),
                 (unsigned)(HP_RULE_MANUAL_HOLD_MS / 1000));
 
-  g_http.on("/", httpStatus);
+  g_http.on("/", httpIndex);
   g_http.on("/status", httpStatus);
   g_http.on("/light", httpLight);
   g_http.on("/fan", httpFan);
