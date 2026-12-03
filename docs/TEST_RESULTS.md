@@ -1,7 +1,7 @@
 # Test results
 
 ```
-300 passed, 1 skipped in 410.86s (0:06:50)
+319 passed, 1 skipped in 400.62s (0:06:40) — run 2026-12-03
 ```
 
 Run with `pytest -q` on macOS 14 (Darwin 24.6.0), Python 3.13, against a real
@@ -332,7 +332,7 @@ hold and the release all work.
 
 ### Bugs that only real hardware found
 
-The 300 tests did not catch any of these, because every one needs a device that
+The automated tests did not catch any of these, because every one needs a device that
 is not the simulator.
 
 | # | Bug | Consequence |
@@ -345,6 +345,8 @@ is not the simulator.
 | 6 | A dashboard cloned from another device carried that device's `deviceId` inside each switch widget's `config.targetDevice` | Both switches issued RPC at an inactive device and timed out, while telemetry on the same dashboard kept updating — so the dashboard looked half-alive |
 | 7 | `pwmAttach()`'s return value was ignored | LEDC can refuse a pin. The firmware would have reported `speed_controllable: true` and a duty cycle for a pin it was not driving — a plausible-looking lie about hardware |
 | 8 | The registry's offline sweep judged a controller by its silence | A controller publishes on connect and then only when commanded, so a healthy, MQTT-connected board was marked offline 90 s after the last command while it was still answering HTTP and acking commands. Silence is only evidence for a device that would otherwise be talking |
+| 9 | The anomaly verdict (T09) went to CoreIOT as a telemetry message of its own, without `temperature_c` | The live RuleChain's filter read the missing key as "not hot": it cleared `High temperature` and sent `setFanState false`, and the next sample raised the alarm and sent `true` again. The controller received same-millisecond on/off pairs from CoreIOT and a WEB notification went out per sample. Unit tests with a fake sink passed; only the real chain showed it. Fixed by sending readings and verdict as one point; `tests/test_anomaly_upstream.py` pins one message per sample, each with the readings |
+| 10 | A stale gateway process from an earlier session was still running with the same CoreIOT device token | The platform evidently keeps one session per device token: the two bridges evicted each other every ~2 s (`connected` / `disconnected -- will retry` in a loop). Unique MQTT client ids (bug 5) did not prevent it, so the session is keyed on the token, not only the client id. Only one gateway per token may run |
 
 Bug 3 is the instructive one. `telemetry_sent` was climbing, the connection
 was healthy and `last_error` was `null`, so every indicator the gateway
@@ -421,7 +423,7 @@ needs tenant login.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                      # all 301 (300 pass, 1 skipped)
+pytest -q                      # all 320 (319 pass, 1 skipped)
 pytest -q tests/test_e2e.py -s # the end-to-end flow, with its printout
 pytest -q tests/test_ml.py -s  # the measured anomaly numbers
 

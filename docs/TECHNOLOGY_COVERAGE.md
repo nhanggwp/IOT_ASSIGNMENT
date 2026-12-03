@@ -1,99 +1,52 @@
 # Technology coverage
 
-How each required technology is implemented, and — separately — **how far it
-has actually been verified**. The two are not the same, and conflating them is
-the thing this document exists to prevent.
+How each course technology element is implemented, and — separately — **how
+far it has actually been verified**. The two are not the same, and conflating
+them is the thing this document exists to prevent.
 
-## Verification tiers
+Headings use the **course's official codes** (T01–T15, N01–N07), the same codes
+the report's Technology Element Self-Assessment Table uses. Earlier versions of
+this file used home-made codes (T06 = MQTT, T07 = sensors, T13 = CoreIOT) that
+collided with the official ones; those are gone. Items we do not claim are not
+listed under a code.
 
-| Tier | Meaning |
+## Verification levels
+
+Named V1–V4 so they cannot be mistaken for course codes.
+
+| Level | Meaning |
 |---|---|
-| **T1 — Verified on real hardware** | Run on physical devices and observed to work. |
-| **T2 — Verified in software** | Exercised by automated tests against a real broker / real API, with no hardware. |
-| **T3 — Compiles / implemented, unverified** | The code exists and builds, but has never run against the thing it targets. |
-| **T4 — Not implemented** | Absent. |
+| **V1 — Verified on real hardware / live platform** | Run on the physical boards or the live CoreIOT tenant and observed to work. |
+| **V2 — Verified in software** | Exercised by automated tests against a real broker / real API, with no hardware. |
+| **V3 — Implemented, unverified** | The code exists and builds, but has never run against the thing it targets. |
+| **V4 — Not implemented** | Absent. |
 
-> **The sensor path is T1 as of 2026-11-24**: an OhStem Yolo UNO with DHT20,
-> LDR and PIR has been flashed and observed publishing real readings that the
-> gateway ingests and forwards to CoreIOT.
->
-> **The command path is T1 as far as the controller, and no further.** A second
-> board (Yolo:Bit S3) runs the controller firmware, and commands from the web
-> UI, from a CoreIOT dashboard switch and from a CoreIOT rule chain all arrive
-> and come back acknowledged with the board's own boot-relative timestamp. But
-> an acknowledgement is the firmware saying it set the pin. **No actuator has
-> been observed physically responding** -- the fan does not spin -- so the LED,
-> fan and LCD themselves stay T3, and say so.
+## Claimed items at a glance
 
----
+| Code | Item | Points | Level | What is still missing |
+|---|---|---|---|---|
+| T06 | ESP-NOW | 1.5 | **V1** | R1/R2 (motion + dark) and R4 not yet exercised at the bench |
+| T07 | On-device web server (local display and control) | 1.0 | **V1** | — |
+| T08 | Local IoT Gateway (PC) | 1.0 | **V1** | — |
+| T09 | AI on the Gateway | 1.0 | V2 for the upstream half; detector V2 on **synthetic** data | Verdict keys seen on the live tenant |
+| T10 | Gateway Dashboard | 1.0 | V2 | — (no hardware dependency) |
+| T11 | CoreIOT Dashboard | 1.0 | **V1** | — |
+| T12 | CoreIOT RuleChain | 1.0 | **V1** | — |
+| T13 | Alert Notifications | 0.5 | **V1** | — |
+| T14 | OTA Firmware Update (CoreIOT) | 2.0 | V3 → partly V1 | The 1.0 → 1.1 cycle through CoreIOT |
+| T15 | CoreIOT Gateway ↔ Local Gateway | 2.0 | V4 | Everything |
+| N01 | LLM assistant | bonus | V2 + one live call | — |
+| N02 | Vietnamese voice (STT) | bonus | V3 for the model, V2 for the pipeline | Real speech through PhoWhisper |
 
-## Required technologies
-
-### T06 — MQTT
-
-**Tier: T1.** Promoted from T2 on 2026-11-24: two physical ESP32-S3 boards are
-on the broker over Wi-Fi — a sensor node publishing telemetry continuously, and
-a controller node receiving commands and answering with acks and retained
-state. The subtle parts of the contract are still the software tests' business;
-what hardware adds is that the firmware's own MQTT path now runs.
-
-Full contract in `docs/MQTT_CONTRACT.md`. QoS 1 throughout, retained `state`
-and `status`, Last-Will-and-Testament per device, wildcard subscriptions, and
-`command_id` de-duplication on both sides.
-
-Verified against a **real MQTT broker**, not a mock: the test suite starts an
-in-process `amqtt` broker on a free port, so QoS 1 delivery, retained-message
-replay on CONNACK, wildcard matching and LWT are all genuinely exercised. That
-matters because nearly all the subtle behaviour in this system — ack
-correlation, retained-state recovery, LWT-driven offline detection — exists
-only at the broker boundary and a stubbed client would test none of it.
-
-*Also verified, on hardware:* an ESP32 publishing over Wi-Fi, both ways. The
-sensor node's readings arrive and are ingested; commands reach the controller
-and come back acknowledged with the board's own boot-relative timestamp, so the
-answer is a device's and not a replay.
-*Not verified:* QoS-1 retry behaviour and LWT timing over a *flaky* Wi-Fi link
-rather than a good one. Both are exercised against the in-process broker; the
-failure modes a bad radio produces are not.
+ΣTechnology is capped at 8. The claimed items above add to more than that, so
+not every one has to land; T15 is deliberately left for last.
 
 ---
 
-### T07 — Sensor nodes (DHT20, LDR, PIR)
+## T06 — ESP-NOW
 
-**Tier: T1.** Promoted from T3 on 2026-11-24: an OhStem Yolo UNO (ESP32-S3) is
-running this firmware with all three sensors attached, and all three produce
-real readings. The pins below are the ones actually in use, not placeholders:
-DHT20 on I²C SDA **GPIO11** / SCL **GPIO12**, LDR on **GPIO4**, PIR on
-**GPIO6**.
-
-`firmware/sensor_node/src/main.cpp` runs five FreeRTOS tasks pinned across
-both cores: DHT20 (priority 3), light with a 5-sample median, PIR (priority 4,
-ISR-driven with a 5 s hold), ESP-NOW, and MQTT (priority 2, core 0). Shared
-readings sit behind a mutex.
-
-The DHT20 driver (`firmware/shared/homepilot_dht20.h`) is written from the
-datasheet — I²C at `0x38`, CRC-8 with polynomial `0x31` and init `0xFF`,
-all-zero-frame rejection. **It never returns the last good value on failure**,
-so a dead sensor looks dead rather than frozen, and the gateway's stuck-sensor
-detection still works.
-
-*Verified:* compiles for 8 board/peripheral combinations; the telemetry
-contract and the gateway's ingest path are covered by tests.
-*Verified on hardware:* DHT20 returning plausible, changing temperature and
-humidity (32.07 °C / 69.94 % at the time of writing); the LDR tracking ambient
-light (`light_raw` moving between roughly 240 and 400 as the room changed); and
-the PIR firing **and releasing** — motion went true and then back to false, so
-the 5 s hold and the ISR both work rather than the input being stuck high.
-*Seen once, unexplained:* a single `ldr: fault` at `seq=78`, after which the
-channel recovered. A loose Grove connector is the obvious suspect and it has
-not recurred; the driver reporting a fault instead of repeating the last good
-value is why it was visible at all.
-
----
-
-### ESP-NOW link and local rules (course code T06)
-
-**Tier: T3** — builds for every board environment, never run on two boards.
+**Level: V1** as of 2026-12-03, on two ESP32-S3 boards (Yolo UNO sensor node,
+Yolo:Bit S3 controller).
 
 Two-way and broker-free. The sensor node sends a packed `SensorFrame` (magic,
 version, type, seq, fixed-point readings with explicit "absent" values) every
@@ -102,205 +55,97 @@ motion + dark → light on, 60 s idle → that light off, > 30 °C → fan on,
 < 28 °C → that fan off — and answers each frame with a `StateFrame` that
 echoes the sensor's seq, so the sensor logs the round-trip time and delivery
 ratio. Both sides learn each other's MAC from the first frame and switch from
-broadcast to unicast.
+broadcast to unicast. Wire format: `firmware/shared/homepilot_espnow.h`.
 
 Rules never fight the rest of the system: an MQTT command or a local `/light`
 `/fan` call holds that actuator for 5 min, and a rule only switches off what a
 rule switched on. Rule-driven changes are published as retained state, so the
 dashboard and CoreIOT see them. Runtime switch: `GET /rules?enabled=0|1`.
 
-*Replaces:* a one-way mirror that memcpy'd `SensorSample` (including
-`const char*` pointers) and accepted any frame of the right size, plus a
-single "light on while MQTT is down" fallback that never turned the light off.
-*Not verified:* any of it on hardware — see `docs/HARDWARE_TESTING.md` §10a
-for the checks and the numbers (RTT, delivery ratio) to record.
+*Verified on hardware* (`docs/HARDWARE_TESTING.md` §10a, 239 s capture):
+peer discovery and the switch to unicast; `sent=105 replies=104 send_fail=0
+bad=0`; RTT median 4 ms, p95 9 ms, max 17 ms; with the MQTT broker stopped
+for 91 s the link carried on (46 replies, median 4 ms); and R3 (`31.8 °C >
+30 °C → fan ON`) fired on the controller before either board had joined Wi-Fi.
+*Not yet exercised:* R1/R2 (needs someone at the PIR and LDR; the LED module is
+not plugged in yet) and R4 (needs the room under 28 °C). The fan *state* follows
+the rules; the motor spinning is the open power question under T08's
+supporting notes below.
 
 ---
 
-### T08 — Actuators (RGB LED, fan, LCD)
+## T07 — On-device web server (local display and control)
 
-**Tier: T3 for the actuators themselves; T1 for the command path up to the
-board.** A Yolo:Bit S3 runs this firmware and acknowledges commands, so the
-path web UI / CoreIOT → gateway → MQTT → board is real. What has *not* been
-observed is anything moving or lighting up. That distinction is the whole point
-of this document, so: `ack_status: applied` is the firmware reporting that it
-set the pin.
+**Level: V1** as of 2026-12-03, on the Yolo:Bit S3 controller.
 
-The firmware no longer takes its own pin map on trust. `/status` reports the
-pins it actually compiled with, and the live board answers `fan_pwm: 1`,
-`ws2812: 21`, `i2c_sda: 11`, `i2c_scl: 12` — so a wiring argument is settled by
-asking the board instead of reading a build file. It also reports
-`fan_pwm_attached: true`, meaning LEDC accepted that pin; that rules out a
-silent PWM failure as the reason the fan does not spin, and leaves the motor
-rail (the breakout is marked VIN +5–9 V) as the open question. All 25 probeable
-GPIOs were pulsed in turn through `/pin` with none moving the fan.
+`GET /` on the controller serves a self-contained HTML page from flash (no CDN,
+no gateway, no internet): live temperature, humidity, light and motion as
+received over ESP-NOW, the age of the last frame, light and fan on/off buttons,
+a fan-speed slider, and the local-rule switches. It refreshes every 2 s by
+calling the same JSON endpoints a script would use — `/status`,
+`/light?state=&r=&g=&b=`, `/fan?state=&speed=`, `/rules?enabled=|release=` —
+so the page and curl always agree. Colours and shapes follow the design system;
+fonts fall back to system ones because the board serves no font files.
 
-`firmware/controller_node/src/main.cpp`: validate-before-move, then **ack
-before state**, so the gateway can always attribute a state change to a
-command. LEDC PWM through a shim (`homepilot_pwm.h`) that supports both the
-channel API and arduino-esp32 core 3.x's pin-based API.
-
-Honest degradation is built in: a `set_lcd` with no display attached is acked
-**`error`**, not `applied`. With `HP_FAN_HAS_SPEED_CONTROL=0` (a relay driver)
-any speed above 0 becomes full on and is *reported that way*.
-
-Motor safety is enforced in documentation and in the code's structure: the fan
-pin drives a **driver input**, never a motor. See `docs/HARDWARE_WIRING.md`.
-
-*Verified:* the full command → ack → state → registry → dashboard path, end to
-end, against a real broker.
-*Verified on hardware:* that path with a real board at the far end, driven from
-the web UI, from a CoreIOT dashboard switch and from a CoreIOT rule chain — 13
-commands, `ack_status: applied`.
-*Not verified:* that an LED lights or a fan spins.
+*Verified on hardware:* the page rendered with the board's real readings
+(31.8 °C, 63 %), and its fan buttons switched the fan state OFF and back ON,
+with the change reflected on the page from `/status`.
 
 ---
 
-### T09 — Gateway / backend
+## T08 — Local IoT Gateway (PC)
 
-**Tier: T2.**
+**Level: V1.** The gateway has run in `MOCK_MODE=false` against both boards:
+it ingests the sensor node's telemetry, commands the controller and receives
+its acks and retained state, and forwards to CoreIOT / receives CoreIOT RPCs.
 
 FastAPI with an app factory and `lifespan`, `paho-mqtt` 2.x bridged into
-asyncio, SQLite in WAL mode behind a single connection and lock, an async
-event bus with bounded per-subscriber queues, command correlation with
-timeouts, and an audit log recording `issued_by` and latency for every command.
-
-REST and WebSocket surfaces are covered by tests that run the real app through
+asyncio, SQLite in WAL mode behind a single connection and lock, an async event
+bus with bounded per-subscriber queues, command correlation with timeouts, and
+an audit log recording `issued_by` and latency for every command. REST and
+WebSocket surfaces are covered by tests that run the real app through
 `httpx.ASGITransport` and a real in-process uvicorn respectively.
 
----
+Liveness: a retained `status` plus the broker's Last Will, and a silence sweep
+that applies only to devices that publish on their own. The controller only
+speaks when spoken to, so its silence carries no information; a command that
+times out marks it unresponsive instead (`tests/test_registry_liveness.py`).
+That was a real bug found on hardware: a healthy controller was reported
+offline 90 s after the last command.
 
-### T10 — Web dashboard
+### Supporting parts (not separately claimed)
 
-**Tier: T2.**
+**MQTT contract** (`docs/MQTT_CONTRACT.md`): QoS 1 throughout, retained
+`state` and `status`, LWT per device, wildcard subscriptions, `command_id`
+de-duplication on both sides. Tested against a real in-process `amqtt` broker,
+and run between two physical boards over Wi-Fi.
 
-Next.js 15/16 App Router, React 19, Tailwind v4, exported as static files and
-served by Nginx. Applies the supplied design system exactly: mist/surface/ink
-/cyan/purple/pink, Fraunces over DM Sans, 30 px cards, 48–52 px pill buttons.
+**Sensor node** (V1): Yolo UNO ESP32-S3, DHT20 on I²C SDA **GPIO11** / SCL
+**GPIO12**, LDR on **GPIO4**, PIR on **GPIO6**. Five FreeRTOS tasks; the DHT20
+driver is written from the datasheet (CRC-8 poly `0x31` init `0xFF`) and never
+returns the last good value on failure. Seen once: a single `ldr: fault` at
+`seq=78`, likely a loose Grove connector. On 2026-12-03 the LDR read a steady
+~4087–4089 (near full scale), which is worth re-checking with the connector
+reseated before trusting the light rule.
 
-The dashboard never shows state it was not told about: no optimistic updates,
-absent readings render as "—" rather than 0, stale readings are labelled, and
-MOCK/REAL is in the header so a screenshot says which world it came from.
+**Controller actuators** (command path V1, physical effect unverified): the
+Yolo:Bit S3 acks commands from the web UI, CoreIOT dashboard and RuleChain.
+`/status` reports the pins it compiled with (`fan_pwm: 1`, `ws2812: 21`,
+`i2c_sda: 11`, `i2c_scl: 12`) and `fan_pwm_attached: true`. **No actuator has
+been observed physically responding**; the fan motor does not spin and the
+external supply (breakout VIN +5–9 V) is the suspect. The fan pin drives a
+driver input, never a motor (`docs/HARDWARE_WIRING.md`). The LED module is not
+plugged in yet.
 
-*Verified:* build and typecheck clean; rendered against a live gateway with a
-virtual device, with telemetry, charts, controls, chat and the event feed all
-updating over the WebSocket; checked at 375 px and desktop with no overflow;
-a light command round-tripped through MQTT and came back acked.
-
----
-
-### T11 — AI assistant (LLM)
-
-**Tier: T2, including one live call.**
-
-DeepSeek via its OpenAI-compatible API, with a tool-calling loop bounded by a
-round budget. Model name and API key are environment variables.
-
-Two guards that are not prompt-level:
-
-* **Round budget.** On exhaustion the model is asked for a plain-language
-  wrap-up with **no tools attached**, so it cannot keep acting.
-* **Confirmation gate.** `create_automation` and `delete_automation` return a
-  `pending_confirmation` rather than executing; only an explicit
-  `POST /api/ai/chat/confirm` runs them. The gate is in the gateway, not the
-  prompt, so the model cannot talk its way past it.
-
-The assistant is also forced to be honest: a tool result carries
-`acknowledged: false` when a device did not confirm, and the reply says
-"CHƯA được thiết bị xác nhận" rather than claiming success.
-
-*Verified:* 37 tests against a scripted provider covering the loop, tool-result
-feedback, malformed arguments, provider errors (401/402/429/500), the
-confirmation gate and the round budget — **plus one real call to the live
-DeepSeek API**, which turned "Bật đèn màu đỏ giúp mình" into
-`set_light(state=on, color=đỏ)`, acknowledged by the device over MQTT.
+**Automation DSL** (V2): `{all|any|not|{metric, op, value}}` with edge
+triggering, three-valued evaluation and a re-trigger window.
 
 ---
 
-### T12 — Vietnamese speech recognition
+## T09 — AI on the Gateway
 
-**Tier: T3 for the model, T2 for the pipeline.**
-
-PhoWhisper (`vinai/PhoWhisper-small`) through `transformers`' ASR pipeline,
-loaded lazily on first transcription so the gateway starts in seconds on a
-laptop with nothing cached. ffmpeg converts the browser's WebM/Opus to 16 kHz
-mono WAV; a WAV already in that form passes straight through.
-
-The uploaded file is deleted as soon as it is transcribed — no retained voice
-recordings — and that deletion is asserted by a test.
-
-The transcript is returned for review, **not** executed. A misheard sentence
-should not actuate hardware.
-
-*Verified:* 26 tests covering upload limits, rejected formats, the 503 path
-when the model is absent, deletion of the upload, and the real
-`_prepare_audio` pass-through using a genuine 16 kHz WAV.
-*Not verified:* PhoWhisper's accuracy on real Vietnamese speech. The model has
-not been downloaded or run here; the `stt` extra pulls several gigabytes.
-
----
-
-### T13 — CoreIOT platform
-
-**Tier: T2, and the platform → controller command path is T1.** Promoted from
-T3 on 2026-11-24: the gateway has now connected to the live `app.coreiot.io`
-tenant, so "never run against the thing it targets" no longer applies. Later
-the same day a command issued by the platform was acknowledged by a physical
-ESP32, which is T1 for that path. What stays T3 is the actuator's *physical
-effect* — the fan motor does not spin (`docs/HARDWARE_TESTING.md`).
-
-ThingsBoard device API: telemetry, attributes and an RPC request/response
-round trip. The RPC method table is **closed** — an unknown method is refused
-rather than forwarded, and an ambiguous `setValue` is refused rather than
-guessed.
-
-*Verified:* 50 tests covering the method table (including that `reboot`,
-`eval`, `exec` and `__init__` are all refused), parameter coercion across the
-shapes ThingsBoard widgets send, provenance (`issued_by == "coreiot"`), and
-that `handle_rpc` never raises.
-*Also verified, against the live platform:* MQTT CONNACK Success on
-`app.coreiot.io:1883`, QoS-1 PUBACKs for telemetry and attributes, an inbound
-`v1/devices/me/attributes/response/1` frame (traffic is two-way), HTTPS
-telemetry and attributes both 200, and the gateway's own bridge forwarding 21
-telemetry frames in 80 s with `last_error: null`. Numbers in
-`docs/TEST_RESULTS.md`.
-*Also verified from the platform side:* a dashboard built in the live tenant
-renders the real board's readings, and RPC calls issued by the platform reach
-`CoreIotBridge` (`rpc_received` 0 → 3). `getValue` returned real device state;
-an unknown method was refused with the supported list, against the live
-platform rather than a local broker.
-*Also verified, platform-side automation (the rule engine):* a rule chain
-built in the live tenant — `docs/coreiot/rulechain-homepilot-smart-rules.json`
-— decides two things without the browser open, and both were observed firing on
-real sensor readings at 32 °C ambient:
-
-| Rule | Observed |
-|---|---|
-| `temperature_c > 30` → alarm `High temperature` (MAJOR) → RPC `setFanState true` | 4 transitions, each `ack_status: applied`, ~0.5 s alarm → command |
-| the same alarm → WEB notification to the tenant admin | delivered: *"Thiet bi IOT_Assignment: nhiet do 32.03 do C, vuot nguong 30 do..."* — a real measured value, substituted |
-| `motion == true && light_raw < 500` → alarm `Motion in the dark` (MINOR) → RPC `setLightState true` | fired, `ack_status: applied` |
-| one command per transition rather than per telemetry burst | 335 telemetry messages produced 11 RPCs |
-
-The schema was read out of the running platform before anything was written —
-component descriptors for every node class, and a stock notification template
-for the placeholder syntax — rather than guessed. Two findings that cost real
-time are written down in `docs/COREIOT_SETUP.md` section 6: a notification
-node's `templateId` is an entity-id object and a bare UUID string fails only at
-node start, and `debugMode` is ignored in favour of `debugSettings`, whose
-window the platform silently clamps.
-
-*Not verified:* **an actuator actually moving.** A command from the platform now
-reaches the controller and is acknowledged, but `ack_status: applied` is the
-ESP32 reporting that it set the pin — not a measurement of airflow or light.
-See `docs/COREIOT_SETUP.md` and `docs/HARDWARE_TESTING.md`.
-
----
-
-## Additional requirements
-
-### N01 — Anomaly detection
-
-**Tier: T2, on synthetic data.**
+**Level: V2.** The detector runs on every sample in the telemetry pipeline;
+since 2026-12-03 its verdict is also sent to the server.
 
 Isolation Forest over rolling-window features with a deterministic
 plausibility-rule guard in front. The rules catch what a learned model is bad
@@ -316,32 +161,147 @@ recall by fault kind: spike 1.00, flatline 0.56, impossible_humidity 1.00,
 forest-only ROC-AUC:  0.94
 ```
 
-Flatline recall of 0.56 is reported rather than tuned away. It started at 0.00
-— a frozen reading is perfectly normal to a point-wise model — and run-length
-features brought it to 0.56. Real sensor faults will not look like these.
+Flatline recall of 0.56 is reported rather than tuned away.
 
-### N02 — Automation rules
+**Results to the server.** Every scored sample's verdict goes to CoreIOT as
+telemetry keys on the gateway device — `is_anomaly` and `anomaly_score` always,
+`anomaly_reason` and `anomaly_severity` on a positive verdict — in the **same**
+telemetry message as the readings. A first version sent the verdict as a
+message of its own; the live RuleChain read its missing `temperature_c` as
+"not hot", cleared the temperature alarm and turned the fan off, then the next
+sample raised it again (fan flapping in same-millisecond on/off pairs, one
+notification per sample). `tests/test_anomaly_upstream.py` pins one message
+per sample, each carrying the readings. Positive verdicts are also logged as
+events and published on the local `homepilot/anomaly` topic.
 
-**Tier: T2.**
-
-A small DSL (`{all|any|not|{metric, op, value}}`) with edge triggering,
-three-valued evaluation (a condition over a missing reading is *unknown*, not
-false), and a re-trigger window. Rules can be created from the dashboard, or in
-Vietnamese through the assistant — which routes through the confirmation gate.
+*Not yet verified:* the verdict keys appearing in the live tenant's Latest
+telemetry (the run on 2026-12-03 had to keep the CoreIOT bridge off — see
+`docs/TEST_RESULTS.md`).
 
 ---
 
-## Summary
+## T10 — Gateway Dashboard
 
-| Item | Implemented | Tier | Blocker to T1 |
-|---|---|---|---|
-| T06 MQTT | Yes | **T1** | — (two ESP32-S3 boards on the broker over Wi-Fi) |
-| T07 Sensors | Yes | **T1** | — (DHT20, LDR and PIR all producing real readings) |
-| T08 Actuators | Yes | T3 (command path **T1**) | An actuator physically responding; the motor rail is the suspect |
-| T09 Gateway | Yes | T2 | — (no hardware dependency) |
-| T10 Dashboard | Yes | T2 | — (no hardware dependency) |
-| T11 LLM | Yes | T2 + live call | — |
-| T12 Vietnamese STT | Yes | T3 | Model download; real speech |
-| T13 CoreIOT | Yes | **T2** (command path to the controller **T1**) | — (telemetry, dashboard, RPC and a rule chain with threshold alarms + notifications all run against the live tenant; the fan motor still does not spin) |
-| N01 Anomaly detection | Yes | T2 (synthetic) | Real fault data |
-| N02 Automation | Yes | T2 | — |
+**Level: V2.**
+
+Next.js App Router, React 19, Tailwind v4. Applies the design system exactly:
+mist/surface/ink/cyan/purple/pink, Fraunces over DM Sans, 30 px cards, 48–52 px
+pill buttons. No optimistic updates, absent readings render as "—", stale
+readings are labelled, and MOCK/REAL is in the header.
+
+*Verified:* build and typecheck clean; rendered against a live gateway with
+telemetry, charts, controls, chat and the event feed updating over the
+WebSocket; checked at 375 px and desktop; a light command round-tripped
+through MQTT and came back acked.
+
+---
+
+## T11 — CoreIOT Dashboard
+
+**Level: V1.** A dashboard in the live `app.coreiot.io` tenant renders the real
+sensor board's readings, and its switch widgets issue RPCs that reach
+`CoreIotBridge` and the physical controller (`ack_status: applied`).
+
+The bridge speaks the ThingsBoard device API (telemetry, attributes, RPC
+request/response). The RPC method table is **closed** — an unknown method is
+refused, an ambiguous `setValue` is refused rather than guessed. 50 tests cover
+the method table, parameter coercion across widget shapes, provenance
+(`issued_by == "coreiot"`) and that `handle_rpc` never raises. Live numbers in
+`docs/TEST_RESULTS.md`. Cloning a widget requires fixing its
+`targetDevice.deviceId`.
+
+---
+
+## T12 — CoreIOT RuleChain
+
+**Level: V1.** A rule chain in the live tenant —
+`docs/coreiot/rulechain-homepilot-smart-rules.json`, 15 nodes — decides
+without the browser open, and both rules fired on real readings:
+
+| Rule | Observed |
+|---|---|
+| `temperature_c > 30` → alarm `High temperature` (MAJOR) → RPC `setFanState true` | 4 transitions, each `ack_status: applied`, ~0.5 s alarm → command |
+| `motion == true && light_raw < 500` → alarm `Motion in the dark` (MINOR) → RPC `setLightState true` | fired, `ack_status: applied` |
+| one command per transition rather than per telemetry burst | 335 telemetry messages produced 11 RPCs |
+
+The RPC is gated on the alarm node's `Created` output, so the alarm is the
+de-bounce. Schema, metadata-vs-body placeholders and the `debugSettings`
+pitfalls are written down in `docs/COREIOT_SETUP.md` §6.
+
+*Known sensitivity:* the temperature filter treats a message **without**
+`temperature_c` as false, so any telemetry message that lacks it clears the
+alarm and turns the fan off. The gateway now never sends such a message (see
+T09); a more defensive chain would route "key absent" to neither branch.
+
+---
+
+## T13 — Alert Notifications
+
+**Level: V1.** The `High temperature` alarm also drives a `TbNotificationNode`
+that delivered a WEB notification to the tenant admin carrying the real
+measured value: *"Thiet bi IOT_Assignment: nhiet do 32.03 do C, vuot nguong 30
+do..."*. The telemetry is lifted into metadata before the alarm node so the
+`${temperature_c}` placeholder survives it; `templateId` is an entity-id
+object, not a bare UUID.
+
+---
+
+## T14 — OTA Firmware Update (CoreIOT)
+
+**Level: V3 for the update cycle; V1 for the base image.** This is CoreIOT's
+own OTA (ThingsBoard OTA updates): the package is uploaded to CoreIOT and
+assigned to the controller's device there; the board polls the shared
+attributes and downloads over HTTPS from `/api/v1/{token}/firmware`. There is
+no ArduinoOTA or self-hosted update server.
+
+Client: `firmware/controller_node/src/controller_ota.cpp`. Dual-slot
+`esp_ota_*`; checks title, a newer `1.N` version, size, SHA256, an identity
+marker embedded in the binary (board + version) and the ESP image itself
+before switching the boot slot; the expected version is kept in NVS so the
+board reports `fw_state` `UPDATED` (or `FAILED`) after the reboot.
+Telemetry: `current_fw_title`, `current_fw_version`, `fw_state`, `fw_error`.
+
+Targets on the course platform (ESP32-S3): `yolobit_ota_usb` (1.0) and
+`yolobit_ota_wifi` (1.1) for the Yolo:Bit S3, 16 MB, `default_16MB.csv`
+(two 6.25 MB app slots). Package title `HomePilot-controller-yolobit_s3`; the
+board tag is in the title and the marker, so an ESP32-classic package
+(`ota_usb`/`ota_wifi`, kept) is refused by the S3 and vice versa. Steps:
+`docs/coreiot/OTA_T14.md`.
+
+*Verified on hardware (2026-12-03):* `yolobit_ota_usb` flashed over USB, boots,
+reports firmware `1.0` on `/status` and prints its identity marker
+`HomePilot:T14:controller:yolobit_s3:1.0!`. A device `HomePilot-Controller`
+exists in the tenant for it.
+*Not yet verified:* the OTA cycle itself — the controller's CoreIOT access
+token still has to be put in `secrets.h`, then 1.1 uploaded and assigned.
+
+---
+
+## T15 — CoreIOT Gateway ↔ Local Gateway
+
+**Level: V4.** The bridge uses the single-device API (`v1/devices/me/*`), so the
+whole house appears as one CoreIOT device. Doing T15 means moving to the
+ThingsBoard Gateway MQTT API (`v1/gateway/connect`, `v1/gateway/telemetry`,
+`v1/gateway/attributes`, `v1/gateway/rpc`) in
+`gateway/homepilot_gateway/coreiot/client.py`.
+
+---
+
+## N01 — LLM assistant
+
+**Level: V2, plus one live call.** DeepSeek through its OpenAI-compatible API, a
+tool-calling loop bounded by a round budget (on exhaustion the model wraps up
+with no tools attached), and a confirmation gate in the gateway —
+`create_automation` / `delete_automation` return `pending_confirmation` and run
+only on `POST /api/ai/chat/confirm`. A tool result carries `acknowledged:
+false` when the device did not confirm, and the reply says so. 37 tests against
+a scripted provider, plus a real call that turned "Bật đèn màu đỏ giúp mình"
+into `set_light(state=on, color=đỏ)`, acknowledged over MQTT.
+
+## N02 — Vietnamese voice (STT)
+
+**Level: V3 for the model, V2 for the pipeline.** PhoWhisper
+(`vinai/PhoWhisper-small`) loaded lazily; ffmpeg converts WebM/Opus to 16 kHz
+mono WAV; the upload is deleted after transcription (asserted by a test); the
+transcript is returned for review, **not** executed. 26 tests. PhoWhisper's
+accuracy on real Vietnamese speech has not been measured here.

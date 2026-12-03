@@ -34,7 +34,7 @@ a real ESP32 changes the device, not one line of backend logic.
 
 | | |
 |---|---|
-| Tests | **300 passing**, 1 skipped, 0 failing |
+| Tests | **319 passing**, 1 skipped, 0 failing |
 | Firmware | Compiles for **8 board/peripheral combinations** |
 | Hardware | **Both nodes run on real boards.** Sensor node on a Yolo UNO: DHT20, LDR and PIR all reporting live values. Controller node on a Yolo:Bit S3: commands arrive and are acknowledged, and it reports the pins it compiled with. **No actuator has been seen moving** — the fan does not spin yet |
 | CoreIOT | **Live tenant, end to end.** Dashboard shows the real board's readings; a rule chain on the platform raises an alarm at 30 °C, sends a notification carrying the measured value, and issues the fan command itself — the controller acknowledges it |
