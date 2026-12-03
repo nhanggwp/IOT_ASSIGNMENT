@@ -248,11 +248,11 @@ the old behaviour of running the rules only while MQTT is down.
 
 Checks, both serial monitors open:
 
-- [ ] Controller prints `[espnow] sensor node found at ...`; the sensor prints
+- [x] Controller prints `[espnow] sensor node found at ...`; the sensor prints
       `[espnow] controller found at ... -- now unicast`.
-- [ ] The sensor prints `[espnow] controller: light=... rule=... rtt=..ms`
+- [x] The sensor prints `[espnow] controller: light=... rule=... rtt=..ms`
       every 2 s. **Record the RTT range for the report.**
-- [ ] Every 30 s the sensor prints `[espnow] link UP: sent=N replies=M ...`.
+- [x] Every 30 s the sensor prints `[espnow] link UP: sent=N replies=M ...`.
       `M / N` is the delivery ratio; record it.
 - [ ] Cover the LDR, wave at the PIR: the sensor prints `motion edge -> sent
       seq=.. at once`, the controller prints `[rules] R1 ... -> light ON`, and
@@ -265,10 +265,31 @@ Checks, both serial monitors open:
       hands it back to the rules at once.
 - [ ] `GET /rules?enabled=0`, wave: nothing happens. `GET /rules?enabled=1`,
       wave: light on. A clean before/after for the demo video.
-- [ ] **Stop the broker / gateway.** R1–R4 keep working: this is the part that
+- [x] **Stop the broker / gateway.** R1–R4 keep working: this is the part that
       shows ESP-NOW is doing the work, not MQTT.
-- [ ] `GET /status` → `espnow_peer` (frames, MAC, last sample) and
+- [x] `GET /status` → `espnow_peer` (frames, MAC, last sample) and
       `local_rules` (last rule, owners, thresholds) for a report screenshot.
+
+### Run on two boards — 2026-12-03
+
+Sensor: Yolo UNO ESP32-S3 (MAC `80:B5:4E:E9:33:40`, `sensor-0.4.0`).
+Controller: Yolo:Bit S3 (MAC `D0:CF:13:36:85:A0`, `yolobit_ota_usb`, reports `1.0`).
+Both joined the same 2.4 GHz access point (channel 1). Numbers are from a
+239 s serial capture of the sensor node.
+
+| Measured | Result |
+|---|---|
+| Peer discovery | each side learned the other's MAC from the first frame; sensor switched to unicast |
+| Delivery | `sent=105 replies=104 send_fail=0 bad=0` — the one missing reply is the frame sent in the same tick as the log line |
+| RTT (118 replies logged) | min 3 ms, median 4 ms, p95 9 ms, max 17 ms |
+| Broker stopped for 91 s | sensor's MQTT failed 8 times; ESP-NOW kept going: 46 replies, median RTT 4 ms |
+| Local rule with no gateway involved | `R3 31.8 C > 30.0 C -> fan ON` fired on the controller within seconds of boot, **before either board had joined Wi-Fi** |
+| `/status` | `espnow_peer.frames_rx` = `replies_tx`, `frames_bad: 0`, `replies_failed: 0`, `fan_owner: rule` |
+
+Not yet done on this run: R1/R2 (needs someone to cover the LDR and wave at
+the PIR — nobody was at the bench; the LED module is also not plugged in yet)
+and R4 (needs the room below 28 °C). The fan *state* follows the rules; whether
+the motor physically spins is the open power question in §8 / §12.
 
 ESP-NOW rides on the Wi-Fi radio, so **both nodes must be on the same Wi-Fi
 channel** — joining the same access point does that. If one node cannot join
