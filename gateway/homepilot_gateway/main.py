@@ -123,8 +123,10 @@ async def _build_services(app: FastAPI, settings: Settings) -> None:
             port=settings.coreiot_mqtt_port,
             access_token=settings.coreiot_access_token,
             device_name=settings.coreiot_device_name,
+            gateway_mode=settings.coreiot_gateway_mode,
         )
         coreiot_client.on_rpc = coreiot_bridge.handle_rpc
+        coreiot_client.on_device_rpc = coreiot_bridge.handle_device_rpc
     else:
         # The RPC mapping is still exposed for /api/coreiot/rpc/simulate, so
         # it can be tested and demonstrated without a platform connection.

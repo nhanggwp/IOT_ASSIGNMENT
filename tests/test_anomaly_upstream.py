@@ -65,6 +65,19 @@ class FakeCoreIot:
     async def publish_attributes(self, attrs: dict[str, Any]) -> bool:
         return True
 
+    # Gateway API (T15) is out of scope here; tests/test_coreiot_gateway.py.
+    async def device_connect(self, *a: Any) -> bool:
+        return False
+
+    async def device_disconnect(self, *a: Any) -> bool:
+        return False
+
+    async def device_telemetry(self, *a: Any) -> bool:
+        return False
+
+    async def device_attributes(self, *a: Any) -> bool:
+        return False
+
 
 class ScriptedDetector:
     """Returns the verdicts it was given, one per sample."""

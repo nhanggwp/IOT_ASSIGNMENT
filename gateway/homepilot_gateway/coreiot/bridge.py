@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from homepilot_contracts import CommandAction, CommandOrigin
+from homepilot_contracts import CommandAction, CommandOrigin, DeviceRole
 
 log = logging.getLogger("homepilot.coreiot.bridge")
 
@@ -28,27 +28,62 @@ class CoreIotBridge:
         self._registry = registry
         self._automation = automation
 
-    async def handle_rpc(self, method: str, params: dict[str, Any] | Any) -> dict[str, Any]:
-        """Dispatch one RPC. Always returns a dict; never raises to the caller."""
+    async def handle_device_rpc(self, device: str, method: str, params: Any) -> dict[str, Any]:
+        """RPC addressed to one node's own CoreIOT device (Gateway API, T15).
+
+        The device name is the HomePilot device_id. It is checked against the
+        registry -- CoreIOT is remote input, so it may only address a node the
+        gateway actually knows -- and an actuator command to a sensor node is
+        refused rather than silently sent to some other board.
+        """
+        rec = self._registry.get(device)
+        if rec is None:
+            return {"success": False, "error": f"unknown device {device!r}"}
         method = (method or "").strip()
-        log.info("coreiot rpc: %s(%s)", method, params)
+        if rec.role == DeviceRole.SENSOR_NODE:
+            if method in ("getValue", "getTelemetry", "getDeviceState"):
+                return {
+                    "success": True,
+                    "device_id": device,
+                    "online": rec.online,
+                    "readings": rec.readings.model_dump(mode="json", exclude_none=True)
+                    if rec.readings else None,
+                }
+            return {
+                "success": False,
+                "error": f"{device} is a sensor node and has no actuators; "
+                         f"{method!r} is only accepted by a controller",
+            }
+        return await self.handle_rpc(method, params, device_id=device)
+
+    async def handle_rpc(
+        self, method: str, params: dict[str, Any] | Any, *, device_id: str | None = None
+    ) -> dict[str, Any]:
+        """Dispatch one RPC. Always returns a dict; never raises to the caller.
+
+        ``device_id`` is None for RPC to the gateway's own device (the
+        controller is then chosen by the command service), or the node a
+        Gateway-API RPC was addressed to.
+        """
+        method = (method or "").strip()
+        log.info("coreiot rpc: %s(%s) -> %s", method, params, device_id or "default controller")
 
         try:
             match method:
                 case "setLightState" | "setLedState":
-                    return await self._set_light(self._as_bool(params))
+                    return await self._set_light(self._as_bool(params), device_id)
                 case "setFanState":
-                    return await self._set_fan(self._as_bool(params))
+                    return await self._set_fan(self._as_bool(params), device_id)
                 case "setLightColor":
-                    return await self._set_light_color(params)
+                    return await self._set_light_color(params, device_id)
                 case "setValue":
                     # A ThingsBoard switch widget sends a bare boolean; without
                     # a target in params we cannot tell which actuator it means.
                     target = (params or {}).get("target") if isinstance(params, dict) else None
                     if target == "fan":
-                        return await self._set_fan(self._as_bool(params))
+                        return await self._set_fan(self._as_bool(params), device_id)
                     if target in ("light", "led"):
-                        return await self._set_light(self._as_bool(params))
+                        return await self._set_light(self._as_bool(params), device_id)
                     return {
                         "success": False,
                         "error": (
@@ -57,7 +92,7 @@ class CoreIotBridge:
                         ),
                     }
                 case "getValue" | "getDeviceState":
-                    return self._state()
+                    return self._state(device_id)
                 case "getTelemetry":
                     r = self._registry.latest_readings()
                     return {
@@ -82,21 +117,21 @@ class CoreIotBridge:
             return {"success": False, "error": str(exc)}
 
     # ------------------------------------------------------------ actions --
-    async def _set_light(self, on: bool) -> dict[str, Any]:
+    async def _set_light(self, on: bool, device_id: str | None = None) -> dict[str, Any]:
         result = await self._commands.send(
             CommandAction.SET_LIGHT, {"state": "on" if on else "off"},
-            issued_by=CommandOrigin.COREIOT,
+            device_id=device_id, issued_by=CommandOrigin.COREIOT,
         )
         return self._result(result)
 
-    async def _set_fan(self, on: bool) -> dict[str, Any]:
+    async def _set_fan(self, on: bool, device_id: str | None = None) -> dict[str, Any]:
         result = await self._commands.send(
             CommandAction.SET_FAN, {"state": "on" if on else "off"},
-            issued_by=CommandOrigin.COREIOT,
+            device_id=device_id, issued_by=CommandOrigin.COREIOT,
         )
         return self._result(result)
 
-    async def _set_light_color(self, params: Any) -> dict[str, Any]:
+    async def _set_light_color(self, params: Any, device_id: str | None = None) -> dict[str, Any]:
         from homepilot_ai.llm.colors import parse_color
 
         raw = params.get("color") if isinstance(params, dict) else params
@@ -105,13 +140,13 @@ class CoreIotBridge:
             return {"success": False, "error": f"unrecognised colour {raw!r}"}
         result = await self._commands.send(
             CommandAction.SET_LIGHT, {"state": "on", "color": rgb.model_dump()},
-            issued_by=CommandOrigin.COREIOT,
+            device_id=device_id, issued_by=CommandOrigin.COREIOT,
         )
         return self._result(result)
 
     # ------------------------------------------------------------ helpers --
-    def _state(self) -> dict[str, Any]:
-        rec = self._registry.primary_controller()
+    def _state(self, device_id: str | None = None) -> dict[str, Any]:
+        rec = self._registry.get(device_id) if device_id else self._registry.primary_controller()
         if rec is None:
             return {"success": False, "error": "no device known to the gateway"}
         d = rec.to_dict()

@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     coreiot_http_url: str = "https://app.coreiot.io"
     coreiot_access_token: str = ""
     coreiot_device_name: str = "HomePilot-Gateway"
+    #: T15: also publish each node as its own CoreIOT device via the Gateway
+    #: MQTT API. Needs "Is gateway" enabled on the token's device in CoreIOT.
+    coreiot_gateway_mode: bool = False
     coreiot_username: str = ""
     coreiot_password: str = ""
 

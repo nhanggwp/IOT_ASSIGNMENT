@@ -10,6 +10,20 @@ device** whose access token is the MQTT username:
 ``v1/devices/me/rpc/response/$id`` gateway -> CoreIOT, the RPC result
 ===========================  =========================================
 
+With ``gateway_mode`` on (T15), the same session also speaks the ThingsBoard
+**Gateway** MQTT API, so each HomePilot node is a CoreIOT device of its own:
+
+=========================  ===========================================
+``v1/gateway/connect``     a node came online; the platform creates it
+``v1/gateway/disconnect``  a node went offline
+``v1/gateway/telemetry``   ``{"<device>": [{"ts":..,"values":{..}}]}``
+``v1/gateway/attributes``  ``{"<device>": {..}}``
+``v1/gateway/rpc``         RPC to a node, and its reply on the same topic
+=========================  ===========================================
+
+The gateway's own ``v1/devices/me/*`` traffic is kept, so a dashboard and rule
+chain bound to the gateway device keep working alongside the per-node devices.
+
 **This code has not been run against a live CoreIOT tenant.** It is written to
 the documented ThingsBoard device API and exercised against a local broker in
 ``tests/test_coreiot_bridge.py``, which proves the payload shapes and the RPC
@@ -25,10 +39,10 @@ import json
 import logging
 import re
 import threading
-from uuid import uuid4
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 import paho.mqtt.client as mqtt
 from homepilot_contracts import SensorReadings
@@ -41,9 +55,21 @@ RPC_REQUEST_SUB = "v1/devices/me/rpc/request/+"
 RPC_RESPONSE_FMT = "v1/devices/me/rpc/response/{request_id}"
 ATTRIBUTES_REQUEST = "v1/devices/me/attributes/request/{request_id}"
 
+# ThingsBoard Gateway MQTT API (T15). The gateway's own token authenticates the
+# session; each HomePilot node then becomes a CoreIOT device of its own, named
+# by its device_id, created by the platform on first ``connect``. The device
+# must have "Is gateway" enabled on CoreIOT for these topics to be accepted.
+GW_CONNECT_TOPIC = "v1/gateway/connect"
+GW_DISCONNECT_TOPIC = "v1/gateway/disconnect"
+GW_TELEMETRY_TOPIC = "v1/gateway/telemetry"
+GW_ATTRIBUTES_TOPIC = "v1/gateway/attributes"
+GW_RPC_TOPIC = "v1/gateway/rpc"
+
 _RPC_ID_RE = re.compile(r"/rpc/request/(\d+)$")
 
 RpcHandler = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
+#: (device name, method, params) -> result, for RPC addressed to a node device.
+DeviceRpcHandler = Callable[[str, str, Any], Awaitable[dict[str, Any]]]
 
 
 def telemetry_payload(readings: SensorReadings) -> dict[str, Any]:
@@ -92,6 +118,11 @@ class CoreIotClient:
     keepalive: int = 60
 
     on_rpc: RpcHandler | None = None
+    #: T15: also publish every node as its own CoreIOT device through the
+    #: Gateway API. Off by default because the platform rejects the gateway
+    #: topics unless the token's device is flagged "Is gateway".
+    gateway_mode: bool = False
+    on_device_rpc: DeviceRpcHandler | None = None
 
     _client: mqtt.Client | None = field(default=None, init=False, repr=False)
     _loop: asyncio.AbstractEventLoop | None = field(default=None, init=False, repr=False)
@@ -100,6 +131,12 @@ class CoreIotClient:
     _rpc_received: int = field(default=0, init=False)
     _last_error: str | None = field(default=None, init=False)
     _ever_connected: bool = field(default=False, init=False)
+    #: device name -> CoreIOT device type, for every node announced with
+    #: ``v1/gateway/connect``; replayed after a reconnect so RPC routing and
+    #: the platform's "active" flag survive a dropped session.
+    _gw_devices: dict[str, str] = field(default_factory=dict, init=False)
+    _gw_telemetry_sent: int = field(default=0, init=False)
+    _gw_rpc_received: int = field(default=0, init=False)
     session_id: str = field(
         default_factory=lambda: f"homepilot-coreiot-bridge-{uuid4().hex[:8]}", init=False
     )
@@ -129,6 +166,10 @@ class CoreIotClient:
             "telemetry_sent": self._telemetry_sent,
             "rpc_received": self._rpc_received,
             "session_id": self.session_id,
+            "gateway_mode": self.gateway_mode,
+            "gateway_devices": sorted(self._gw_devices),
+            "gateway_telemetry_sent": self._gw_telemetry_sent,
+            "gateway_rpc_received": self._gw_rpc_received,
             "last_error": self._last_error,
             "note": (
                 None
@@ -196,6 +237,42 @@ class CoreIotClient:
     async def publish_attributes(self, attrs: dict[str, Any]) -> bool:
         return self._publish(ATTRIBUTES_TOPIC, attrs)
 
+    # ------------------------------------------------ gateway API (T15) --
+    async def device_connect(self, device: str, device_type: str) -> bool:
+        """Announce one node; CoreIOT creates the device on first sight."""
+        if not self.gateway_mode:
+            return False
+        self._gw_devices[device] = device_type
+        return self._publish(GW_CONNECT_TOPIC, {"device": device, "type": device_type})
+
+    async def device_disconnect(self, device: str) -> bool:
+        if not self.gateway_mode:
+            return False
+        self._gw_devices.pop(device, None)
+        return self._publish(GW_DISCONNECT_TOPIC, {"device": device})
+
+    async def device_telemetry(
+        self, device: str, device_type: str, ts: int, values: dict[str, Any]
+    ) -> bool:
+        """One telemetry point on the node's own CoreIOT device."""
+        if not self.gateway_mode or not values:
+            return False
+        if device not in self._gw_devices:
+            await self.device_connect(device, device_type)
+        ok = self._publish(GW_TELEMETRY_TOPIC, {device: [{"ts": ts, "values": values}]})
+        if ok:
+            self._gw_telemetry_sent += 1
+        return ok
+
+    async def device_attributes(
+        self, device: str, device_type: str, attrs: dict[str, Any]
+    ) -> bool:
+        if not self.gateway_mode or not attrs:
+            return False
+        if device not in self._gw_devices:
+            await self.device_connect(device, device_type)
+        return self._publish(GW_ATTRIBUTES_TOPIC, {device: attrs})
+
     def _publish(self, topic: str, payload: dict[str, Any]) -> bool:
         if self._client is None or not self.connected:
             return False
@@ -221,6 +298,16 @@ class CoreIotClient:
         self._last_error = None
         log.info("coreiot: connected to %s:%s as %s", self.host, self.port, self.device_name)
         client.subscribe(RPC_REQUEST_SUB, qos=1)
+        if self.gateway_mode:
+            client.subscribe(GW_RPC_TOPIC, qos=1)
+            # The platform forgets which nodes this session serves when the
+            # session drops; announce them again.
+            for device, device_type in list(self._gw_devices.items()):
+                client.publish(
+                    GW_CONNECT_TOPIC,
+                    json.dumps({"device": device, "type": device_type}, ensure_ascii=False),
+                    qos=1,
+                )
 
     def _on_disconnect(self, client: mqtt.Client, userdata: Any, *args: Any) -> None:
         if self._connected.is_set():
@@ -228,6 +315,9 @@ class CoreIotClient:
         self._connected.clear()
 
     def _on_message(self, client: mqtt.Client, userdata: Any, msg: mqtt.MQTTMessage) -> None:
+        if msg.topic == GW_RPC_TOPIC:
+            self._on_gateway_rpc(msg.payload)
+            return
         match = _RPC_ID_RE.search(msg.topic)
         if not match:
             return
@@ -254,6 +344,50 @@ class CoreIotClient:
             self._respond(request_id, result)
 
         self._loop.call_soon_threadsafe(lambda: self._loop.create_task(_run()))  # type: ignore[union-attr]
+
+    def _on_gateway_rpc(self, raw: bytes) -> None:
+        """``{"device": name, "data": {"id": n, "method": m, "params": p}}``.
+
+        The reply goes back on the same topic as
+        ``{"device": name, "id": n, "data": {...}}``.
+        """
+        try:
+            body = json.loads(raw)
+            if "id" in body:
+                # Our own reply, echoed back by the broker: requests carry the
+                # id inside "data", replies at the top level.
+                return
+            device = str(body["device"])
+            data = body.get("data") or {}
+            request_id = data["id"]
+        except (ValueError, KeyError, TypeError):
+            log.warning("coreiot: malformed gateway RPC dropped: %r", raw[:200])
+            return
+        self._gw_rpc_received += 1
+        method = str(data.get("method", ""))
+        log.info("coreiot: gateway RPC %s -> %s.%s", request_id, device, method)
+        if self.on_device_rpc is None or self._loop is None:
+            self._respond_device(device, request_id, {"success": False, "error": "no RPC handler registered"})
+            return
+
+        async def _run() -> None:
+            try:
+                result = await self.on_device_rpc(device, method, data.get("params"))  # type: ignore[misc]
+            except Exception as exc:
+                log.exception("coreiot: gateway RPC handler failed")
+                result = {"success": False, "error": str(exc)}
+            self._respond_device(device, request_id, result)
+
+        self._loop.call_soon_threadsafe(lambda: self._loop.create_task(_run()))  # type: ignore[union-attr]
+
+    def _respond_device(self, device: str, request_id: Any, payload: dict[str, Any]) -> None:
+        if self._client is None:
+            return
+        self._client.publish(
+            GW_RPC_TOPIC,
+            json.dumps({"device": device, "id": request_id, "data": payload}, ensure_ascii=False),
+            qos=1,
+        )
 
     def _respond(self, request_id: str, payload: dict[str, Any]) -> None:
         if self._client is None:
