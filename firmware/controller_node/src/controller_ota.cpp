@@ -9,6 +9,7 @@
 #include <esp_ota_ops.h>
 #include <mbedtls/md.h>
 #include <time.h>
+#include <atomic>
 #if __has_include("secrets.h")
 #include "secrets.h"
 #endif
@@ -40,6 +41,7 @@ constexpr char identity[] = "HomePilot:T14:controller:" HP_OTA_BOARD_STR ":1." H
 constexpr size_t blockSize = 2048;
 uint8_t block[blockSize + 96];
 Preferences pending;
+std::atomic<bool> installedByOta{false};
 
 class Request {
  public:
@@ -185,6 +187,11 @@ void worker(void*) {
     vTaskDelete(nullptr);
     return;
   }
+  // NVS remembers the version and slot the last successful OTA installed. A
+  // later USB flash leaves that record behind, so it only counts while the
+  // running version AND the running slot both still match it.
+  installedByOta = pending.getString("installed", "") == version &&
+                   pending.getString("slot", "") == runningSlot();
   configTime(0, 0, "pool.ntp.org", "time.google.com");
   bool announced = false;
   bool waitingForTime = false;
@@ -204,7 +211,14 @@ void worker(void*) {
       const bool match = expected == version;
       announced = report(expected.isEmpty() ? nullptr : (match ? "UPDATED" : "FAILED"),
                          expected.length() && !match ? "unexpected version after boot" : nullptr);
-      if (announced && expected.length()) pending.remove("target");
+      if (announced && expected.length()) {
+        pending.remove("target");
+        if (match) {
+          pending.putString("installed", version);
+          pending.putString("slot", runningSlot());
+          installedByOta = true;
+        }
+      }
     }
     JsonDocument doc;
     if (announced && metadata(doc)) {
@@ -221,8 +235,15 @@ void worker(void*) {
 }
 } // namespace
 
+bool viaOta() { return installedByOta; }
+
+const char* runningSlot() {
+  const esp_partition_t* p = esp_ota_get_running_partition();
+  return p ? p->label : "?";
+}
+
 void start() {
-  Serial.printf("[ota] %s\n", identity);
+  Serial.printf("[ota] %s running from %s\n", identity, runningSlot());
   if (!strlen(HP_OTA_TOKEN)) { Serial.println("[ota] set HP_OTA_TOKEN in secrets.h"); return; }
   if (xTaskCreate(worker, "coreiot_ota", 10240, nullptr, 1, nullptr) != pdPASS)
     Serial.println("[ota] task allocation failed");

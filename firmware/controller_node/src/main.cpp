@@ -599,6 +599,12 @@ static void httpStatus() {
 
   doc["lcd_available"] = g_lcd.available();
 
+#ifdef HP_OTA_MINOR
+  JsonObject ota = doc["ota"].to<JsonObject>();
+  ota["running_slot"] = ota::runningSlot();
+  ota["installed_via_coreiot_ota"] = ota::viaOta();
+#endif
+
   String out;
   serializeJson(doc, out);
   g_http.send(200, "application/json", out);
@@ -693,7 +699,7 @@ static const char kIndexHtml[] PROGMEM = R"HTML(<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>HomePilot controller</title><style>
 :root{--mist:#C9E1E6;--surface:#EBF2F2;--ink:#23232D;--cyan:#09EFF8;--purple:#4F18E9;--pink:#E31665}
-*{box-sizing:border-box}body{margin:0;background:var(--mist);color:var(--ink);font:16px "DM Sans",system-ui,sans-serif;padding:20px}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--mist);color:var(--ink);font:16px "DM Sans",system-ui,sans-serif;padding:20px}
 h1,h2{font-family:Fraunces,Georgia,serif;font-weight:600;margin:0 0 12px}h1{font-size:28px}h2{font-size:20px}
 .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));max-width:960px}
 .card{background:var(--surface);border-radius:30px;padding:24px}
@@ -702,10 +708,10 @@ h1,h2{font-family:Fraunces,Georgia,serif;font-weight:600;margin:0 0 12px}h1{font
 button{min-height:48px;min-width:96px;padding:0 24px;border:0;border-radius:999px;font-weight:600;font-size:16px;font-family:inherit;cursor:pointer;color:#fff;background:var(--purple)}
 button.off{background:var(--ink)}button.alt{background:var(--pink)}
 .pill{display:inline-block;padding:4px 14px;border-radius:999px;background:var(--ink);color:#fff;font-size:14px}
-.pill.on{background:var(--cyan);color:var(--ink)}input[type=range]{width:100%;height:48px;accent-color:var(--purple)}
+.pill.on{background:var(--cyan);color:var(--ink)}.pill.pink{background:var(--pink)}h1 .pill{font:600 18px "DM Sans",system-ui,sans-serif;vertical-align:middle;padding:6px 16px}input[type=range]{width:100%;height:48px;accent-color:var(--purple)}
 #err{color:var(--pink);min-height:20px}small{opacity:.7}
 </style></head><body>
-<h1>HomePilot controller</h1><p><small id="meta">loading...</small></p><p id="err"></p>
+<h1>HomePilot controller <span id="ver" class="pill">-</span> <span id="ota" class="pill pink" hidden>Đã cập nhật qua OTA từ CoreIOT</span></h1><p><small id="meta">loading...</small></p><p id="err"></p>
 <div class="grid">
 <div class="card"><h2>Cảm biến (ESP-NOW)</h2>
 <div class="metric">Nhiệt độ<b id="t">-</b></div><div class="metric">Độ ẩm<b id="h">-</b></div>
@@ -728,7 +734,8 @@ $('l').textContent=p.age_ms>=0?p.light_raw:'-';$('m').textContent=p.age_ms>=0?(p
 $('age').textContent=p.age_ms>=0?(p.age_ms/1000).toFixed(1)+' s':'chưa có';
 pill($('ls'),s.light.state=='on');pill($('fs'),s.fan.state=='on');
 const r=s.local_rules;pill($('rs'),r.enabled);$('rl').textContent='Đã kích '+r.fired+' lần, gần nhất: '+r.last_rule;
-$('meta').textContent=s.device_id+' · '+s.firmware+' · '+s.ip+' · MQTT '+(s.mqtt_connected?'online':'offline')+' · uptime '+s.uptime_s+' s';$('err').textContent=''}
+$('ver').textContent='v'+s.firmware;const o=s.ota||{};$('ota').hidden=!o.installed_via_coreiot_ota;
+$('meta').textContent=s.device_id+' · '+s.firmware+(o.running_slot?' · slot '+o.running_slot:'')+' · '+s.ip+' · MQTT '+(s.mqtt_connected?'online':'offline')+' · uptime '+s.uptime_s+' s';$('err').textContent=''}
 async function go(u){try{const r=await fetch(u);show(await r.json())}catch(e){$('err').textContent='Mất kết nối tới board'}}
 go('/status');setInterval(()=>go('/status'),2000);
 </script></body></html>)HTML";
