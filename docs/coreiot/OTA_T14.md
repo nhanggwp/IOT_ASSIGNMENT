@@ -1,5 +1,14 @@
 # T14 – Cập nhật controller HomePilot qua CoreIOT
 
+> **Target chính cho demo: Yolo:Bit S3 (ESP32-S3, 16 MB)** — env `yolobit_ota_usb` (1.0) và
+> `yolobit_ota_wifi` (1.1), bảng phân vùng `default_16MB.csv` (hai slot app0/app1 6.25 MB + otadata).
+> Title gói trên CoreIOT: `HomePilot-controller-yolobit_s3`. Tên board nằm trong title và trong
+> marker nhận dạng, nên gói build cho `esp32dev` bị board S3 từ chối và ngược lại.
+> Device CoreIOT riêng cho controller: `HomePilot-Controller` (profile `default`), token khác token gateway.
+> Cách thay thế `ota_usb`/`ota_wifi` cho ESP32 classic vẫn giữ, nhưng đề bài yêu cầu ESP32-S3 nên demo dùng env S3.
+> Đây là OTA của CoreIOT (ThingsBoard OTA updates): gói upload lên CoreIOT, board tự tải qua
+> HTTPS `/api/v1/{token}/firmware` — không có web server OTA riêng hay ArduinoOTA.
+
 Thiết bị demo là **ESP32 riêng chạy controller_node**. Theo thiết kế HomePilot, Yolo:Bit là node cảm biến. Thiết kế chỉ ghi “ESP32”, nên hai target dưới sử dụng profile `esp32dev` của repo cho ESP32 classic. Bản USB 1.0 đã có OTA client. Bản 1.1 dùng cùng mạch và chức năng, có số phiên bản khác để kiểm chứng đường cập nhật. LED RGB đã có sẵn trong firmware của nhóm. Sensor, gateway và broker MQTT nội bộ vẫn dùng luồng hiện có. T14 dùng kết nối HTTPS trực tiếp từ controller đến CoreIOT.
 
 ## Khi chỉ nộp source

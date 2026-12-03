@@ -24,11 +24,19 @@
 extern "C" esp_err_t esp_crt_bundle_attach(void* conf);
 #endif
 
+// Board tag baked into the package title and the identity marker, so a package
+// built for one board can never be accepted by another (an ESP32 classic image
+// does not boot on an ESP32-S3 and vice versa).
+#ifndef HP_OTA_BOARD
+#define HP_OTA_BOARD esp32dev
+#endif
+#define HP_OTA_BOARD_STR HP_OTA_STR(HP_OTA_BOARD)
+
 namespace ota {
 namespace {
-constexpr char title[] = "HomePilot-controller-esp32dev";
+constexpr char title[] = "HomePilot-controller-" HP_OTA_BOARD_STR;
 // A persistent literal also permits verification of package labels before activation.
-constexpr char identity[] = "HomePilot:T14:controller:esp32dev:1." HP_OTA_STR(HP_OTA_MINOR) "!";
+constexpr char identity[] = "HomePilot:T14:controller:" HP_OTA_BOARD_STR ":1." HP_OTA_STR(HP_OTA_MINOR) "!";
 constexpr size_t blockSize = 2048;
 uint8_t block[blockSize + 96];
 Preferences pending;
@@ -131,7 +139,7 @@ const char* install(JsonObjectConst fw, const String& release) {
     mbedtls_md_init(&hash);
     bool ok = mbedtls_md_setup(&hash, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 0) == 0 &&
               mbedtls_md_starts(&hash) == 0;
-    String marker = String("HomePilot:T14:controller:esp32dev:") + release + "!";
+    String marker = String("HomePilot:T14:controller:" HP_OTA_BOARD_STR ":") + release + "!";
     bool matched = false;
     size_t received = 0, carry = 0;
     while (ok && received < size) {
