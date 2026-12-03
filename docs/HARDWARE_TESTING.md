@@ -327,3 +327,58 @@ pio device monitor --port <controller-port> --baud 115200
 Confirm the controller appears online in the gateway before testing fan
 on/off. A returned ACK confirms that the output was driven; a person still
 needs to confirm that the fan physically rotates and stops.
+
+### What happened when we tried it — 2026-11-24
+
+The fan does not rotate. Everything on the software side of the pin checks
+out, which is worth writing down because it narrows the problem to the board.
+
+Ask the board rather than the build file. `/status` now reports the pin map it
+compiled with, so there is nothing to infer:
+
+```bash
+curl -s http://<controller-ip>/status | python3 -m json.tool
+# "pins": {"fan_pwm": 1, "ws2812": 21, "i2c_sda": 11, "i2c_scl": 12,
+#          "fan_speed_control": true, "fan_pwm_attached": true}
+```
+
+`fan_pwm_attached: true` is the useful one: LEDC accepted GPIO1. It can refuse
+a pin, and until recently the firmware ignored the return value and would have
+cheerfully reported a duty cycle for a pin it was not driving. It is driving
+it.
+
+Commands arrive and are acknowledged — from the web UI, from a CoreIOT
+dashboard switch and from the CoreIOT rule chain — with `ack_status: applied`
+and the board's own boot-relative timestamp in the ack. So the whole path up to
+and including "set the pin" is real. What is not real is the airflow.
+
+To rule out a wrong pin entirely, `/pin` drives one GPIO high for a given time
+and then releases it:
+
+```bash
+curl -s "http://<controller-ip>/pin?gpio=1&ms=1500"
+# {"gpio":1,"driven_ms":1500,"released":true}
+```
+
+It refuses anything unsafe on this chip — 26–37 (SPI flash and octal PSRAM),
+19/20 (USB D-/D+), 0 and 46 (straps) — and the pins already in use. All 25
+probeable GPIOs were pulsed in turn, four passes, with the fan pin pulsed
+between passes as a marker. Nothing moved the fan, so this is not a
+mis-assigned pin.
+
+**The remaining suspect is power, not signal.** The breakout is marked
+**VIN +5–9 V**, and a motor driver fed only from USB through the shield has no
+rail to switch. Before trying anything else:
+
+1. Put 5–9 V on the board's VIN (its own adapter or battery pack), USB still
+   attached for serial.
+2. `curl "http://<controller-ip>/pin?gpio=1&ms=2000"` and watch the propeller.
+3. If it turns, the firmware was right all along and the fan should now follow
+   `set_fan` as well.
+
+If it still does not turn with VIN powered, the next things to check are the
+module's own connector seating and whether that port on the shield is live at
+all — swap the fan module to another port and re-run `/pin` with that port's
+GPIO. Until one of those turns the propeller, the honest claim remains: the
+command path works to the board's acknowledgement, and no actuator has been
+observed responding.

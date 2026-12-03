@@ -36,16 +36,18 @@ a real ESP32 changes the device, not one line of backend logic.
 |---|---|
 | Tests | **300 passing**, 1 skipped, 0 failing |
 | Firmware | Compiles for **8 board/peripheral combinations** |
-| Hardware | **Sensor node runs on a real Yolo UNO.** DHT20, LDR and PIR all report `ok` with live values. Actuator pins still unverified |
-| CoreIOT | **Live tenant, end to end.** Dashboard shows the real board's readings; platform RPC reaches the gateway (`rpc_received` 3) |
+| Hardware | **Both nodes run on real boards.** Sensor node on a Yolo UNO: DHT20, LDR and PIR all reporting live values. Controller node on a Yolo:Bit S3: commands arrive and are acknowledged, and it reports the pins it compiled with. **No actuator has been seen moving** — the fan does not spin yet |
+| CoreIOT | **Live tenant, end to end.** Dashboard shows the real board's readings; a rule chain on the platform raises an alarm at 30 °C, sends a notification carrying the measured value, and issues the fan command itself — the controller acknowledges it |
 | PhoWhisper | Run: mean WER **0.125** on 8 commands (synthetic TTS, never a human voice). Best of four models measured — medium, wav2vec2 and whisper-large-v3-turbo all scored worse |
 | DeepSeek | Verified with a **real API call** |
 
-`docs/TECHNOLOGY_COVERAGE.md` states the verification tier of every requirement.
-The sensor path and CoreIOT are measured, not asserted. Everything
-actuator-side is still unrun, and the documentation says so everywhere it
-matters. Real hardware found four bugs the 300 tests could not — they are
-listed in `docs/TEST_RESULTS.md`.
+`docs/TECHNOLOGY_COVERAGE.md` states the verification tier of every
+requirement. The sensor path, the command path and CoreIOT are measured, not
+asserted. What is still unrun is the last centimetre: **an actuator physically
+responding.** A command reaches the board and the board says it set the pin;
+nothing has been observed to move or light up, and the documentation says so
+everywhere it matters. Real hardware found eight bugs the test suite could
+not — they are listed in `docs/TEST_RESULTS.md`.
 
 ---
 
@@ -184,7 +186,8 @@ cover.
 | [MQTT_CONTRACT.md](docs/MQTT_CONTRACT.md) | Topics, envelope, every message, QoS and retain rules |
 | [HARDWARE_WIRING.md](docs/HARDWARE_WIRING.md) | Pin map, motor safety, pins to keep clear |
 | [HARDWARE_TESTING.md](docs/HARDWARE_TESTING.md) | Step-by-step bring-up with expected output |
-| [COREIOT_SETUP.md](docs/COREIOT_SETUP.md) | ThingsBoard device setup, RPC table, widgets |
+| [COREIOT_SETUP.md](docs/COREIOT_SETUP.md) | ThingsBoard device setup, RPC table, widgets, the rule chain and threshold notifications |
+| [docs/coreiot/](docs/coreiot/) | The rule chain and notification template as exported JSON, ready to import |
 | [TECHNOLOGY_COVERAGE.md](docs/TECHNOLOGY_COVERAGE.md) | T06–T13 and N01/N02 with verification tiers |
 | [TEST_RESULTS.md](docs/TEST_RESULTS.md) | What passes, what it proves, what it does not |
 | [DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) | Dashboard palette, type and shape rules |

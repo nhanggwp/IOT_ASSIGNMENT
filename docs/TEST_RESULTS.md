@@ -18,6 +18,7 @@ in-process `amqtt` broker. No failures, no errors, no warnings.
 | `test_api.py` | 24 | REST surface, 202-on-unacknowledged, audit trail |
 | `test_websocket.py` | 12 | Snapshot, fan-out, disconnect isolation, slow-consumer drop |
 | `test_mqtt_integration.py` | 13 | QoS 1, retained state, wildcards, Last Will |
+| `test_registry_liveness.py` | 9 | Which devices the offline sweep may judge, and an unanswered command as a liveness signal |
 | `test_frontend_contract.py` | 7 | Dashboard constants against the real backend |
 | `test_e2e.py` | 3 | The 10-step end-to-end flow, plus two honesty cases |
 
@@ -323,13 +324,15 @@ likely cause is a Grove connector not fully seated. Worth reseating before a
 long run, and worth watching: if it recurs at a steady rate it is the divider,
 not the connector.
 
-*Still open:* whether `motion` ever returns to `false`. That needs the room
-empty for longer than the module's retrigger delay, which is a physical test
-nobody has run yet.
+*Closed, 2026-11-24:* `motion` does return to `false`. The question was
+whether a configured-correctly PIR releases at all or sits latched high; over a
+long run the key has been observed both true and false, and a CoreIOT alarm
+keyed on `motion == true` both raised and cleared itself. So the ISR, the 5 s
+hold and the release all work.
 
 ### Bugs that only real hardware found
 
-The 300 tests did not catch any of these, because all four need a device that
+The 300 tests did not catch any of these, because every one needs a device that
 is not the simulator.
 
 | # | Bug | Consequence |
@@ -338,6 +341,10 @@ is not the simulator.
 | 2 | `buildStatus` sent `uptime_s`, which `StatusMessage` does not declare, and omitted `mode` | Status rejected under `extra="forbid"`; a real device that got through would have been filed as a simulated one |
 | 3 | `ts` was `millis()` since boot, forwarded verbatim to CoreIOT | Telemetry stored at **1970-01-01**. The platform's "latest value" never moved and every dashboard widget was blank -- while the data was arriving correctly the whole time |
 | 4 | PIR pin configured as floating `INPUT` | A disconnected sensor reports motion forever |
+| 5 | Two gateway processes shared one MQTT client id | A client id names a *session*, not a device: the second connection evicted the first, firing its Last Will, and the two then evicted each other in a loop. The only visible symptom was remote — dashboard RPC timing out |
+| 6 | A dashboard cloned from another device carried that device's `deviceId` inside each switch widget's `config.targetDevice` | Both switches issued RPC at an inactive device and timed out, while telemetry on the same dashboard kept updating — so the dashboard looked half-alive |
+| 7 | `pwmAttach()`'s return value was ignored | LEDC can refuse a pin. The firmware would have reported `speed_controllable: true` and a duty cycle for a pin it was not driving — a plausible-looking lie about hardware |
+| 8 | The registry's offline sweep judged a controller by its silence | A controller publishes on connect and then only when commanded, so a healthy, MQTT-connected board was marked offline 90 s after the last command while it was still answering HTTP and acking commands. Silence is only evidence for a device that would otherwise be talking |
 
 Bug 3 is the instructive one. `telemetry_sent` was climbing, the connection
 was healthy and `last_error` was `null`, so every indicator the gateway

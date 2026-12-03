@@ -66,6 +66,21 @@ node that loses power or Wi-Fi is therefore marked offline by the broker
 within the keepalive window, with no polling. The gateway does the same on
 `homepilot/gateway/status`.
 
+**Silence is not evidence for every device.** The gateway also sweeps devices
+that have gone quiet for longer than `device_offline_after_s` (90 s), for the
+case where a node vanishes so abruptly that the LWT never fires. That sweep
+applies only to devices that publish *unasked*. A sensor node publishes every
+few seconds, so its silence means something. A controller node publishes on
+connect and then only when it is commanded, so its silence means nothing — and
+sweeping it marked a healthy, MQTT-connected board offline a few minutes after
+the last command, while it was still answering HTTP and acking commands.
+
+A controller's liveness is therefore the retained status, the Last Will, and
+one more signal: **a command that goes unanswered**. Being asked directly and
+saying nothing is evidence in a way that silence alone is not, and it needs no
+timer and no heartbeat traffic. Any ack, status or telemetry puts the device
+back online.
+
 ---
 
 ## 2. Envelope

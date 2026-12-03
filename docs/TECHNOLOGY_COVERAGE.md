@@ -31,7 +31,11 @@ the thing this document exists to prevent.
 
 ### T06 — MQTT
 
-**Tier: T2.**
+**Tier: T1.** Promoted from T2 on 2026-11-24: two physical ESP32-S3 boards are
+on the broker over Wi-Fi — a sensor node publishing telemetry continuously, and
+a controller node receiving commands and answering with acks and retained
+state. The subtle parts of the contract are still the software tests' business;
+what hardware adds is that the firmware's own MQTT path now runs.
 
 Full contract in `docs/MQTT_CONTRACT.md`. QoS 1 throughout, retained `state`
 and `status`, Last-Will-and-Testament per device, wildcard subscriptions, and
@@ -44,13 +48,23 @@ matters because nearly all the subtle behaviour in this system — ack
 correlation, retained-state recovery, LWT-driven offline detection — exists
 only at the broker boundary and a stubbed client would test none of it.
 
-*Not verified:* an ESP32 publishing over Wi-Fi. The firmware's MQTT path is T3.
+*Also verified, on hardware:* an ESP32 publishing over Wi-Fi, both ways. The
+sensor node's readings arrive and are ingested; commands reach the controller
+and come back acknowledged with the board's own boot-relative timestamp, so the
+answer is a device's and not a replay.
+*Not verified:* QoS-1 retry behaviour and LWT timing over a *flaky* Wi-Fi link
+rather than a good one. Both are exercised against the in-process broker; the
+failure modes a bad radio produces are not.
 
 ---
 
 ### T07 — Sensor nodes (DHT20, LDR, PIR)
 
-**Tier: T3 for hardware, T2 for the data path.**
+**Tier: T1.** Promoted from T3 on 2026-11-24: an OhStem Yolo UNO (ESP32-S3) is
+running this firmware with all three sensors attached, and all three produce
+real readings. The pins below are the ones actually in use, not placeholders:
+DHT20 on I²C SDA **GPIO11** / SCL **GPIO12**, LDR on **GPIO4**, PIR on
+**GPIO6**.
 
 `firmware/sensor_node/src/main.cpp` runs five FreeRTOS tasks pinned across
 both cores: DHT20 (priority 3), light with a 5-sample median, PIR (priority 4,
@@ -65,8 +79,15 @@ detection still works.
 
 *Verified:* compiles for 8 board/peripheral combinations; the telemetry
 contract and the gateway's ingest path are covered by tests.
-*Not verified:* that any of these pins or sensors work. Every GPIO is an
-unverified placeholder — see `docs/HARDWARE_WIRING.md`.
+*Verified on hardware:* DHT20 returning plausible, changing temperature and
+humidity (32.07 °C / 69.94 % at the time of writing); the LDR tracking ambient
+light (`light_raw` moving between roughly 240 and 400 as the room changed); and
+the PIR firing **and releasing** — motion went true and then back to false, so
+the 5 s hold and the ISR both work rather than the input being stuck high.
+*Seen once, unexplained:* a single `ldr: fault` at `seq=78`, after which the
+channel recovered. A loose Grove connector is the obvious suspect and it has
+not recurred; the driver reporting a fault instead of repeating the last good
+value is why it was visible at all.
 
 ---
 
@@ -98,7 +119,21 @@ for the checks and the numbers (RTT, delivery ratio) to record.
 
 ### T08 — Actuators (RGB LED, fan, LCD)
 
-**Tier: T3 for hardware, T2 for the command path.**
+**Tier: T3 for the actuators themselves; T1 for the command path up to the
+board.** A Yolo:Bit S3 runs this firmware and acknowledges commands, so the
+path web UI / CoreIOT → gateway → MQTT → board is real. What has *not* been
+observed is anything moving or lighting up. That distinction is the whole point
+of this document, so: `ack_status: applied` is the firmware reporting that it
+set the pin.
+
+The firmware no longer takes its own pin map on trust. `/status` reports the
+pins it actually compiled with, and the live board answers `fan_pwm: 1`,
+`ws2812: 21`, `i2c_sda: 11`, `i2c_scl: 12` — so a wiring argument is settled by
+asking the board instead of reading a build file. It also reports
+`fan_pwm_attached: true`, meaning LEDC accepted that pin; that rules out a
+silent PWM failure as the reason the fan does not spin, and leaves the motor
+rail (the breakout is marked VIN +5–9 V) as the open question. All 25 probeable
+GPIOs were pulsed in turn through `/pin` with none moving the fan.
 
 `firmware/controller_node/src/main.cpp`: validate-before-move, then **ack
 before state**, so the gateway can always attribute a state change to a
@@ -114,6 +149,9 @@ pin drives a **driver input**, never a motor. See `docs/HARDWARE_WIRING.md`.
 
 *Verified:* the full command → ack → state → registry → dashboard path, end to
 end, against a real broker.
+*Verified on hardware:* that path with a real board at the far end, driven from
+the web UI, from a CoreIOT dashboard switch and from a CoreIOT rule chain — 13
+commands, `ack_status: applied`.
 *Not verified:* that an LED lights or a fan spins.
 
 ---
@@ -297,9 +335,9 @@ Vietnamese through the assistant — which routes through the confirmation gate.
 
 | Item | Implemented | Tier | Blocker to T1 |
 |---|---|---|---|
-| T06 MQTT | Yes | T2 | Hardware on the broker |
-| T07 Sensors | Yes | T3 | Hardware; pins unverified |
-| T08 Actuators | Yes | T3 | Hardware; pins unverified |
+| T06 MQTT | Yes | **T1** | — (two ESP32-S3 boards on the broker over Wi-Fi) |
+| T07 Sensors | Yes | **T1** | — (DHT20, LDR and PIR all producing real readings) |
+| T08 Actuators | Yes | T3 (command path **T1**) | An actuator physically responding; the motor rail is the suspect |
 | T09 Gateway | Yes | T2 | — (no hardware dependency) |
 | T10 Dashboard | Yes | T2 | — (no hardware dependency) |
 | T11 LLM | Yes | T2 + live call | — |

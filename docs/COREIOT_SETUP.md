@@ -267,6 +267,21 @@ literally — we watched it do exactly that. Metadata survives the node, so
 `Ghi so do vao metadata` copies the reading across and the template uses
 `${temperature_c}`.
 
+### What it will and will not do to you
+
+Two consequences of the shape above, both deliberate, both worth knowing before
+you leave it running:
+
+- **Cooling below 30 °C turns the fan off** — including a fan you turned on by
+  hand. The chain has no notion of who asked; it restores what the rule
+  implies. If that is wrong for your demo, delete the `Cleared` branch
+  (`Het nong: xoa canh bao → Soan lenh tat quat → RPC tat quat`) and the rule
+  becomes advisory in one direction only.
+- **The motion rule never turns the light off.** It lights the room when
+  someone moves in the dark, and when the condition goes away it only clears
+  the alarm so the rule can fire again. Switching the light off is a decision
+  about whether the room is still occupied, which a single PIR cannot make.
+
 ### Schema notes (found against the live platform, not guessed)
 
 A rule node's `type` is the fully-qualified Java class, and its configuration
@@ -314,11 +329,44 @@ temperature 32 °C:
 | Placeholder substitution of a real measured value | **yes**, `32.03` is the reading that crossed the threshold |
 | Alarm `Motion in the dark` + `set_light {"state": "on"}`, `issued_by: coreiot` | **yes**, `ack_status: applied` |
 | One command per transition, not one per telemetry burst | **yes** — 335 telemetry messages, 11 RPCs |
+| The gateway keeps showing the controller online between commands | **yes**, 130 s after the last one — a controller's silence used to be read as death (`docs/MQTT_CONTRACT.md`) |
 
 What this does **not** show: the fan motor does not physically spin yet (see
 [HARDWARE_TESTING.md](HARDWARE_TESTING.md) — the command path is proven to the
 controller's acknowledgement, the motor rail is not). `ack_status: applied` is
 the ESP32 saying it set the pin, not a measurement of airflow.
+
+### Setting up the notification itself
+
+A notification needs three things on the platform, and the rule node only
+references the last two:
+
+1. **A delivery method.** Ours is `WEB` — the bell in the platform's own UI,
+   which needs no credentials. `EMAIL`, `SMS`, `SLACK` and `MOBILE_APP` exist
+   too, and each needs its outbound settings filled in under
+   **Settings → Notification settings** first. A template that names a method
+   with no settings behind it fails at send time, not at save time.
+2. **A target** — who receives it. **Notifications → Recipients**. The stock
+   *Tenant administrators* target is a `PLATFORM_USERS` target resolving to
+   every tenant admin, which is what we use; a narrower one filters by user,
+   customer or group.
+3. **A template** — what it says. **Notifications → Templates**, type
+   `GENERAL`. Each delivery method gets its own subject and body, and two
+   placeholder syntaxes are available:
+
+   | Syntax | Reads from | Example |
+   |---|---|---|
+   | `${key}` | the message **metadata** | `${deviceName}`, `${deviceType}` |
+   | `$[key]` | the message **body** | `$[temperature]` |
+
+   Both are confirmed from the platform's own stock templates rather than
+   guessed. Which one you need depends on where the node sits: after an alarm
+   node the body is the alarm, so a telemetry value has to come from metadata
+   (`${temperature_c}`) and must have been put there — see
+   `Ghi so do vao metadata` above. A placeholder that resolves to nothing is
+   rendered **literally**, which is the symptom to look for.
+
+Our template is `notification-template-high-temperature.json` in this folder.
 
 ### Re-importing the chain into another tenant
 
