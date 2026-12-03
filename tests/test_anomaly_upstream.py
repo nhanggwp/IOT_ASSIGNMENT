@@ -6,6 +6,12 @@ at the WebSocket bus and the local MQTT broker; CoreIOT only ever saw the raw
 sensor readings. These tests pin the upstream half down: every verdict is
 forwarded, normal ones included, and the payload is the flat key/value shape
 the ThingsBoard device API stores one row per key for.
+
+The verdict must ride in the SAME telemetry message as the readings. The first
+version sent it as a message of its own; the live CoreIOT rule chain read that
+message's missing ``temperature_c`` as "not hot", cleared the temperature alarm
+and sent ``setFanState false``, and the next sample raised the alarm again --
+the fan flapped on/off and a notification went out per sample.
 """
 
 from __future__ import annotations
@@ -15,7 +21,7 @@ from typing import Any
 import pytest
 from homepilot_contracts import AnomalyEvent, SensorReadings, TelemetryMessage
 from homepilot_gateway.bus import EventBus
-from homepilot_gateway.coreiot.client import CoreIotClient
+from homepilot_gateway.coreiot.client import CoreIotClient, anomaly_values
 from homepilot_gateway.registry import DeviceRegistry
 from homepilot_gateway.services.telemetry import TelemetryService
 
@@ -40,22 +46,23 @@ class FakeMqtt:
 
 
 class FakeCoreIot:
-    def __init__(self, *, fail_anomaly: bool = False) -> None:
-        self.telemetry: list[SensorReadings] = []
-        self.anomalies: list[dict[str, Any]] = []
-        self._fail_anomaly = fail_anomaly
+    """Records every telemetry message exactly as the client would send it."""
 
-    async def publish_telemetry(self, readings: SensorReadings, ts: int) -> bool:
-        self.telemetry.append(readings)
+    def __init__(self, *, fail: bool = False) -> None:
+        self.messages: list[dict[str, Any]] = []
+        self._fail = fail
+
+    async def publish_telemetry(
+        self, readings: SensorReadings, ts: int, extra: dict[str, Any] | None = None
+    ) -> bool:
+        if self._fail:
+            raise ConnectionError("CoreIOT went away")
+        values = readings.model_dump(mode="json", exclude_none=True)
+        values.update(extra or {})
+        self.messages.append(values)
         return True
 
     async def publish_attributes(self, attrs: dict[str, Any]) -> bool:
-        return True
-
-    async def publish_anomaly(self, event: dict[str, Any]) -> bool:
-        if self._fail_anomaly:
-            raise ConnectionError("CoreIOT went away")
-        self.anomalies.append(event)
         return True
 
 
@@ -105,20 +112,43 @@ class TestVerdictsGoUpstream:
         await svc.handle_telemetry(_sample(29.0))
         await svc.handle_telemetry(_sample(55.0))
 
-        assert [a["is_anomaly"] for a in coreiot.anomalies] == [False, True]
-        assert [a["score"] for a in coreiot.anomalies] == [0.12, -0.31]
-        assert all(a["device_id"] == "esp32-sensor-01" for a in coreiot.anomalies)
-        # The raw readings still go up alongside the verdict.
-        assert len(coreiot.telemetry) == 2
+        assert [m["is_anomaly"] for m in coreiot.messages] == [False, True]
+        assert [m["anomaly_score"] for m in coreiot.messages] == [0.12, -0.31]
+        assert coreiot.messages[1]["anomaly_reason"] == "temperature spike"
+        assert "anomaly_reason" not in coreiot.messages[0]
+
+    async def test_one_message_per_sample_and_every_message_carries_the_readings(self):
+        """The regression: a verdict-only message cleared the CoreIOT alarm."""
+        coreiot = FakeCoreIot()
+        svc = _service(
+            ScriptedDetector([_verdict(0.1, False), _verdict(-0.3, True, "spike"), _verdict(0.1, False)]),
+            coreiot,
+        )
+        for t in (31.0, 45.0, 31.5):
+            await svc.handle_telemetry(_sample(t))
+
+        assert len(coreiot.messages) == 3, "one telemetry message per sample, never two"
+        assert all("temperature_c" in m for m in coreiot.messages), \
+            "a message without temperature_c reads as 'not hot' to the rule chain"
+
+    async def test_without_a_detector_readings_still_go_up_unchanged(self):
+        coreiot = FakeCoreIot()
+        svc = TelemetryService(
+            registry=DeviceRegistry(), db=FakeDb(), bus=EventBus(), mqtt=FakeMqtt(),  # type: ignore[arg-type]
+            coreiot=coreiot,
+        )
+        await svc.handle_telemetry(_sample(30.0))
+        assert coreiot.messages == [
+            {"temperature_c": 30.0, "humidity_pct": 60.0, "light_raw": 1500, "motion": False}
+        ]
 
     async def test_a_failing_upstream_does_not_lose_the_local_record(self):
-        coreiot = FakeCoreIot(fail_anomaly=True)
+        coreiot = FakeCoreIot(fail=True)
         svc = _service(ScriptedDetector([_verdict(-0.4, True, "spike")]), coreiot)
         await svc.handle_telemetry(_sample(60.0))
 
         assert svc.anomalies_detected == 1
         assert len(svc._db.events) == 1  # type: ignore[attr-defined]
-        assert len(coreiot.telemetry) == 1, "readings must still be forwarded"
 
 
 class TestAnomalyPayloadShape:
@@ -129,22 +159,23 @@ class TestAnomalyPayloadShape:
         monkeypatch.setattr(client, "_publish", lambda t, p: captured.append((t, p)) or True)
         return client, captured
 
-    async def test_normal_verdict_sends_score_and_flag_only(self, sent):
+    async def test_verdict_is_merged_into_the_readings_point(self, sent):
         client, captured = sent
-        await client.publish_anomaly({"ts": 1700000000000, "score": 0.123456789, "is_anomaly": False})
+        extra = anomaly_values(_verdict(0.123456789, False))
+        await client.publish_telemetry(SensorReadings(temperature_c=31.2), 1700000000000, extra)
+        assert len(captured) == 1
         topic, payload = captured[0]
         assert topic == "v1/devices/me/telemetry"
         assert payload == {
             "ts": 1700000000000,
-            "values": {"is_anomaly": False, "anomaly_score": 0.12346},
+            "values": {"temperature_c": 31.2, "is_anomaly": False, "anomaly_score": 0.12346},
         }
 
-    async def test_anomalous_verdict_carries_reason_and_severity(self, sent):
-        client, captured = sent
-        await client.publish_anomaly(
-            {"ts": 1, "score": -0.3, "is_anomaly": True, "reason": "r" * 400, "severity": "critical"}
+    def test_anomalous_verdict_carries_reason_and_severity(self):
+        event = AnomalyEvent(
+            device_id="d", score=-0.3, is_anomaly=True, reason="r" * 400, severity="critical"
         )
-        values = captured[0][1]["values"]
+        values = anomaly_values(event)
         assert values["is_anomaly"] is True
         assert values["anomaly_severity"] == "critical"
         assert len(values["anomaly_reason"]) == 255

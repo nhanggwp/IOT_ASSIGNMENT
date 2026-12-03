@@ -57,6 +57,23 @@ def telemetry_payload(readings: SensorReadings) -> dict[str, Any]:
     return readings.model_dump(mode="json", exclude_none=True)
 
 
+def anomaly_values(event: Any) -> dict[str, Any]:
+    """Flat telemetry keys for one detector verdict (an ``AnomalyEvent``).
+
+    ``is_anomaly`` and ``anomaly_score`` go up with every sample so CoreIOT can
+    chart the score and a rule can alarm on the flag; reason and severity only
+    accompany a positive verdict.
+    """
+    values: dict[str, Any] = {
+        "is_anomaly": bool(event.is_anomaly),
+        "anomaly_score": round(float(event.score), 5),
+    }
+    if event.is_anomaly:
+        values["anomaly_reason"] = str(event.reason or "")[:255]
+        values["anomaly_severity"] = event.severity
+    return values
+
+
 @dataclass
 class CoreIotClient:
     """One MQTT connection to CoreIOT, using the device access token."""
@@ -161,34 +178,23 @@ class CoreIotClient:
         self._connected.clear()
 
     # ------------------------------------------------------------ publish --
-    async def publish_telemetry(self, readings: SensorReadings, ts: int) -> bool:
-        """Send one telemetry point. ThingsBoard accepts {"ts":..,"values":{..}}."""
+    async def publish_telemetry(
+        self, readings: SensorReadings, ts: int, extra: dict[str, Any] | None = None
+    ) -> bool:
+        """Send one telemetry point. ThingsBoard accepts {"ts":..,"values":{..}}.
+
+        ``extra`` (the anomaly verdict) is merged into the same point, never
+        sent as a point of its own -- see ``TelemetryService._forward_coreiot``.
+        """
         values = telemetry_payload(readings)
         if not values:
             return False
+        if extra:
+            values.update(extra)
         return self._publish(TELEMETRY_TOPIC, {"ts": ts, "values": values})
 
     async def publish_attributes(self, attrs: dict[str, Any]) -> bool:
         return self._publish(ATTRIBUTES_TOPIC, attrs)
-
-    async def publish_anomaly(self, event: dict[str, Any]) -> bool:
-        """Send one detector verdict as telemetry keys on the gateway device.
-
-        ``is_anomaly`` and ``anomaly_score`` go up on every sample so CoreIOT
-        can chart the score and a RuleChain can alarm on the flag; the reason
-        and severity only accompany a positive verdict.
-        """
-        values: dict[str, Any] = {
-            "is_anomaly": bool(event.get("is_anomaly")),
-            "anomaly_score": round(float(event.get("score", 0.0)), 5),
-        }
-        if values["is_anomaly"]:
-            values["anomaly_reason"] = str(event.get("reason", ""))[:255]
-            values["anomaly_severity"] = event.get("severity", "warning")
-        payload: dict[str, Any] = {"values": values}
-        if event.get("ts") is not None:
-            payload["ts"] = int(event["ts"])
-        return self._publish(TELEMETRY_TOPIC, payload)
 
     def _publish(self, topic: str, payload: dict[str, Any]) -> bool:
         if self._client is None or not self.connected:

@@ -30,6 +30,7 @@ from homepilot_contracts import (
 )
 
 from ..bus import EventBus
+from ..coreiot.client import anomaly_values
 from ..db import Database
 from ..mqtt.client import MqttBridge
 from ..registry import DeviceRegistry
@@ -48,9 +49,10 @@ class AnomalyDetectorProtocol(Protocol):
 
 
 class CoreIotSinkProtocol(Protocol):
-    async def publish_telemetry(self, readings: SensorReadings, ts: int) -> bool: ...
+    async def publish_telemetry(
+        self, readings: SensorReadings, ts: int, extra: dict[str, Any] | None = None
+    ) -> bool: ...
     async def publish_attributes(self, attrs: dict[str, Any]) -> bool: ...
-    async def publish_anomaly(self, event: dict[str, Any]) -> bool: ...
 
 
 class TelemetryService:
@@ -102,9 +104,9 @@ class TelemetryService:
             device=rec.to_dict(),
         )
 
-        await self._run_detector(msg)
+        verdict = await self._run_detector(msg)
         await self._run_automation(r)
-        await self._forward_coreiot(r, msg.ts)
+        await self._forward_coreiot(r, msg.ts, verdict)
 
     async def handle_state(self, msg: DeviceStateMessage) -> None:
         """MQTT handler for ``homepilot/devices/+/state`` -- the UI's source of truth."""
@@ -145,21 +147,20 @@ class TelemetryService:
         )
 
     # ------------------------------------------------------------ stages --
-    async def _run_detector(self, msg: TelemetryMessage) -> None:
+    async def _run_detector(self, msg: TelemetryMessage) -> AnomalyEvent | None:
         if self._detector is None or not self._detector.ready:
-            return
+            return None
         try:
             event = self._detector.score(msg.readings)
         except Exception:
             log.exception("anomaly detector raised; ignoring this sample")
-            return
+            return None
         if event is None:
-            return
+            return None
         event.device_id = msg.device_id
-        await self._forward_anomaly(event)
         if not event.is_anomaly:
             self._bus.emit("anomaly_score", device_id=msg.device_id, score=event.score, is_anomaly=False)
-            return
+            return event
 
         self.anomalies_detected += 1
         log.warning("anomaly on %s: %s (score=%.4f)", msg.device_id, event.reason, event.score)
@@ -171,6 +172,7 @@ class TelemetryService:
         self._bus.emit("anomaly", **event.model_dump(mode="json", by_alias=True))
         if self._publish_anomalies:
             self._mqtt.publish(topics.ANOMALY_EVENT, event, qos=1, retain=False)
+        return event
 
     async def _run_automation(self, readings: SensorReadings) -> None:
         if self._automation is None:
@@ -180,25 +182,24 @@ class TelemetryService:
         except Exception:
             log.exception("automation evaluation failed for this sample")
 
-    async def _forward_anomaly(self, event: AnomalyEvent) -> None:
-        """Send every verdict upstream, normal ones included.
+    async def _forward_coreiot(
+        self, readings: SensorReadings, ts: int, verdict: AnomalyEvent | None = None
+    ) -> None:
+        """Readings and the detector's verdict go up as ONE telemetry message.
 
-        A score that only appears when something is wrong cannot be charted
-        or thresholded on CoreIOT, and a missing value is indistinguishable
-        from a detector that stopped running.
+        Every verdict is sent, normal ones included, so CoreIOT can chart the
+        score. It must ride in the same message as the readings: the CoreIOT
+        rule chain evaluates each telemetry message on its own, and a separate
+        message with no ``temperature_c`` reads as "not hot", clears the
+        temperature alarm and turns the fan off -- then the next sample raises
+        the alarm again. Sent apart, that flapped the fan on/off and spammed a
+        notification per sample on the live tenant.
         """
         if self._coreiot is None:
             return
         try:
-            await self._coreiot.publish_anomaly(event.model_dump(mode="json", by_alias=True))
-        except Exception:
-            log.debug("coreiot: anomaly forward failed", exc_info=True)
-
-    async def _forward_coreiot(self, readings: SensorReadings, ts: int) -> None:
-        if self._coreiot is None:
-            return
-        try:
-            await self._coreiot.publish_telemetry(readings, ts)
+            extra = anomaly_values(verdict) if verdict is not None else None
+            await self._coreiot.publish_telemetry(readings, ts, extra)
         except Exception:
             log.debug("coreiot: telemetry forward failed", exc_info=True)
 
