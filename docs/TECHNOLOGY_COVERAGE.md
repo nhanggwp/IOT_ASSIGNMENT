@@ -28,7 +28,7 @@ Named V1–V4 so they cannot be mistaken for course codes.
 | T06 | ESP-NOW | 1.5 | **V1** (fan driven by a local rule seen spinning) | R1/R2 (motion + dark) and R4 not yet exercised at the bench |
 | T07 | On-device web server (local display and control) | 1.0 | **V1** | — |
 | T08 | Local IoT Gateway (PC) | 1.0 | **V1** | — |
-| T09 | AI on the Gateway | 1.0 | V2 for the upstream half; detector V2 on **synthetic** data | Verdict keys seen on the live tenant |
+| T09 | AI on the Gateway | 1.0 | **V1** for detection on real readings and delivery to the live tenant; model quality measured on **synthetic** data only | — |
 | T10 | Gateway Dashboard | 1.0 | V2 | — (no hardware dependency) |
 | T11 | CoreIOT Dashboard | 1.0 | **V1** | — |
 | T12 | CoreIOT RuleChain | 1.0 | **V1** | — |
@@ -146,8 +146,8 @@ triggering, three-valued evaluation and a re-trigger window.
 
 ## T09 — AI on the Gateway
 
-**Level: V2.** The detector runs on every sample in the telemetry pipeline;
-since 2026-12-03 its verdict is also sent to the server.
+**Level: V1** as of 2026-12-03. The detector runs on every sample in the
+telemetry pipeline, and its verdict reaches the live CoreIOT tenant.
 
 Isolation Forest over rolling-window features with a deterministic
 plausibility-rule guard in front. The rules catch what a learned model is bad
@@ -176,9 +176,15 @@ notification per sample). `tests/test_anomaly_upstream.py` pins one message
 per sample, each carrying the readings. Positive verdicts are also logged as
 events and published on the local `homepilot/anomaly` topic.
 
-*Not yet verified:* the verdict keys appearing in the live tenant's Latest
-telemetry (the run on 2026-12-03 had to keep the CoreIOT bridge off — see
-`docs/TEST_RESULTS.md`).
+*Verified on the live tenant (2026-12-03):* with the real sensor board feeding
+the gateway, every `temperature_c` point stored on device `IOT_Assignment`
+after the gateway started carried `is_anomaly` and `anomaly_score` at the same
+timestamp (e.g. `32.05 °C` / `0.15122` / `false` at 19:31:14), with no alarm
+churn and no stray RPC. *Detected on real data:* the plausibility guard flagged
+the real board as "cảm biến đứng yên: 7…11 mẫu liên tiếp không đổi" (severity
+`critical`) — a stuck-channel verdict on real readings, consistent with the LDR
+sitting near full scale; which channel tripped it is not logged.
+The detector's *quality numbers* above remain synthetic.
 
 ---
 
