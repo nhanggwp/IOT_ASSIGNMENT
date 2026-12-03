@@ -184,6 +184,24 @@ churn and no stray RPC. *Detected on real data:* the plausibility guard flagged
 the real board as "cảm biến đứng yên: 7…11 mẫu liên tiếp không đổi" (severity
 `critical`) — a stuck-channel verdict on real readings, consistent with the LDR
 sitting near full scale; which channel tripped it is not logged.
+*Positive verdicts, end to end (2026-12-03, breath on the DHT20):*
+
+| Time | Reading | Verdict stored on CoreIOT |
+|---|---|---|
+| 19:33:19–24 | 32.11 °C, unchanged for 7–8 samples | `critical` "cảm biến đứng yên…" — **likely a false positive**: a still room repeats to 0.01 °C |
+| 19:33:29 | 33.59 °C | `warning` "mẫu bất thường so với lịch sử", score −0.030 |
+| 19:33:34 | 32.95 °C / 87.1 % | `warning`, score −0.044 |
+| 19:33:39 | 33.38 °C / 89.0 % | `warning`, score −0.035 |
+| 19:33:45 | 33.29 °C / 84.5 % | `warning`, score −0.053 |
+| 19:33:49 | 32.97 °C / 71.5 % | `warning`, score −0.018 |
+| 19:34:09 | 32.77 °C / 63.2 % | `is_anomaly: false`, score 0.054 — back to normal |
+
+Each positive point carried `anomaly_reason` and `anomaly_severity` at the
+same timestamp as `temperature_c`, and no temperature alarm was created or
+cleared during the test. Where to see it: CoreIOT → Devices →
+`IOT_Assignment` → Latest telemetry (keys `is_anomaly`, `anomaly_score`,
+`anomaly_reason`, `anomaly_severity`); locally, the gateway log and
+`GET /api/telemetry/events`.
 The detector's *quality numbers* above remain synthetic.
 
 ---
