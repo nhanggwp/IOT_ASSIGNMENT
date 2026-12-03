@@ -1,7 +1,7 @@
 # Test results
 
 ```
-319 passed, 1 skipped in 400.62s (0:06:40) — run 2026-12-03
+330 passed, 1 skipped in 419.40s (0:06:59) — run 2026-12-04
 ```
 
 Run with `pytest -q` on macOS 14 (Darwin 24.6.0), Python 3.13, against a real
@@ -423,7 +423,7 @@ needs tenant login.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                      # all 320 (319 pass, 1 skipped)
+pytest -q                      # all 331 (330 pass, 1 skipped)
 pytest -q tests/test_e2e.py -s # the end-to-end flow, with its printout
 pytest -q tests/test_ml.py -s  # the measured anomaly numbers
 

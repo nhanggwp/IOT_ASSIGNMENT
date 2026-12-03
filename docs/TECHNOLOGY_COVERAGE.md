@@ -34,12 +34,12 @@ Named V1–V4 so they cannot be mistaken for course codes.
 | T12 | CoreIOT RuleChain | 1.0 | **V1** | — |
 | T13 | Alert Notifications | 0.5 | **V1** | — |
 | T14 | OTA Firmware Update (CoreIOT) | 2.0 | V3 → partly V1 | The 1.0 → 1.1 cycle through CoreIOT |
-| T15 | CoreIOT Gateway ↔ Local Gateway | 2.0 | V4 | Everything |
+| T15 | CoreIOT Gateway ↔ Local Gateway | 2.0 | V2 | Child devices on the live tenant |
 | N01 | LLM assistant | bonus | V2 + one live call | — |
 | N02 | Vietnamese voice (STT) | bonus | V3 for the model, V2 for the pipeline | Real speech through PhoWhisper |
 
 ΣTechnology is capped at 8. The claimed items above add to more than that, so
-not every one has to land; T15 is deliberately left for last.
+not every one has to land.
 
 ---
 
@@ -305,11 +305,37 @@ token still has to be put in `secrets.h`, then 1.1 uploaded and assigned.
 
 ## T15 — CoreIOT Gateway ↔ Local Gateway
 
-**Level: V4.** The bridge uses the single-device API (`v1/devices/me/*`), so the
-whole house appears as one CoreIOT device. Doing T15 means moving to the
-ThingsBoard Gateway MQTT API (`v1/gateway/connect`, `v1/gateway/telemetry`,
-`v1/gateway/attributes`, `v1/gateway/rpc`) in
-`gateway/homepilot_gateway/coreiot/client.py`.
+**Level: V2.** With `COREIOT_GATEWAY_MODE=true` the local gateway also speaks
+the ThingsBoard **Gateway MQTT API** on its existing CoreIOT connection, so each
+ESP32 node shows up on the platform as a device of its own instead of being
+folded into the one gateway device
+(`gateway/homepilot_gateway/coreiot/client.py`, `services/telemetry.py`,
+`coreiot/bridge.py`).
+
+| Local event | CoreIOT topic | Payload |
+|---|---|---|
+| Node comes online (`homepilot/devices/status`) | `v1/gateway/connect`, then `v1/gateway/attributes` | `{"device": "esp32-controller-01", "type": "HomePilot controller node"}`, then `{ip, role}` |
+| Sensor sample | `v1/gateway/telemetry` | readings + anomaly verdict + RSSI, one point per sample |
+| Controller state | `v1/gateway/attributes` + `v1/gateway/telemetry` | `light_on`, `fan_on`, `fan_speed` |
+| Node drops (LWT) | `v1/gateway/disconnect` | `{"device": ...}` |
+| RPC from a node's dashboard | `v1/gateway/rpc` (in), reply on the same topic | `{"device", "id", "data"}` |
+
+An RPC names its device and acts on **that node only**: a fan or light command
+is sent to that controller over MQTT and waits for its ack; a sensor node
+answers `getTelemetry` / `getValue` and refuses actuator methods; a device the
+gateway has never seen is refused. After a reconnect every known node is
+announced again, so the platform does not show them offline.
+
+The single-device flow on `v1/devices/me/*` is kept as it is, which keeps the
+dashboard, rule chain and alarms of T11–T13 working unchanged. The mode is off
+by default.
+
+*Verified:* 11 tests in `tests/test_coreiot_gateway.py` against a real broker
+standing in for CoreIOT — wire format of connect / telemetry / attributes /
+disconnect, the RPC round trip with its id, malformed RPCs dropped, nothing on
+`v1/gateway/*` when the mode is off, replay on reconnect, and per-node routing.
+*Not yet verified:* the child devices on the live tenant (needs the gateway
+flag on the `IOT_Assignment` device).
 
 ---
 

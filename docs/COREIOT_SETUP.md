@@ -387,6 +387,37 @@ a reading the platform failed to store.
 
 ---
 
+## 6a. Each node as its own device (Gateway API, T15)
+
+Optional, and off by default. It needs the CoreIOT device whose token the
+gateway uses to be marked as a gateway:
+
+1. **Entities → Devices →** the gateway's device → edit → tick **Is gateway**.
+   Leave *Overwrite activity time for connected device* off.
+2. In `.env` add `COREIOT_GATEWAY_MODE=true` and restart the gateway.
+3. `curl -s localhost:8000/api/coreiot/status` shows `gateway_mode: true` and
+   `gateway_devices` filling up as nodes come online.
+
+CoreIOT then creates one device per node (`esp32-sensor-01`,
+`esp32-controller-01`, ...) the first time it is announced, with a device
+profile named after its type (`HomePilot sensor node`, `HomePilot controller
+node`). Those devices appear under the gateway on its *Relations* tab.
+
+| Direction | Topic |
+|---|---|
+| Gateway → CoreIOT | `v1/gateway/connect`, `v1/gateway/disconnect` |
+| Gateway → CoreIOT | `v1/gateway/telemetry`, `v1/gateway/attributes` |
+| CoreIOT → Gateway | `v1/gateway/rpc` |
+| Gateway → CoreIOT | `v1/gateway/rpc` (reply, carries `device` and `id`) |
+
+A two-way RPC sent from a node's own dashboard widget is routed by device: a
+controller takes `setFanState`, `setLightState`, `setLightColor` and the read
+methods; a sensor node only answers `getTelemetry` / `getValue`. The gateway's
+own device keeps everything in sections 3–6, so nothing set up before has to
+change.
+
+---
+
 ## 7. If it does not connect
 
 | Symptom | Likely cause |
