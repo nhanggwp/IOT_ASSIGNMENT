@@ -172,18 +172,23 @@ class CoreIotClient:
         return self._publish(ATTRIBUTES_TOPIC, attrs)
 
     async def publish_anomaly(self, event: dict[str, Any]) -> bool:
-        return self._publish(
-            TELEMETRY_TOPIC,
-            {
-                "ts": event.get("ts"),
-                "values": {
-                    "anomaly": bool(event.get("is_anomaly")),
-                    "anomaly_score": float(event.get("score", 0.0)),
-                    "anomaly_reason": str(event.get("reason", ""))[:255],
-                    "anomaly_severity": event.get("severity", "warning"),
-                },
-            },
-        )
+        """Send one detector verdict as telemetry keys on the gateway device.
+
+        ``is_anomaly`` and ``anomaly_score`` go up on every sample so CoreIOT
+        can chart the score and a RuleChain can alarm on the flag; the reason
+        and severity only accompany a positive verdict.
+        """
+        values: dict[str, Any] = {
+            "is_anomaly": bool(event.get("is_anomaly")),
+            "anomaly_score": round(float(event.get("score", 0.0)), 5),
+        }
+        if values["is_anomaly"]:
+            values["anomaly_reason"] = str(event.get("reason", ""))[:255]
+            values["anomaly_severity"] = event.get("severity", "warning")
+        payload: dict[str, Any] = {"values": values}
+        if event.get("ts") is not None:
+            payload["ts"] = int(event["ts"])
+        return self._publish(TELEMETRY_TOPIC, payload)
 
     def _publish(self, topic: str, payload: dict[str, Any]) -> bool:
         if self._client is None or not self.connected:

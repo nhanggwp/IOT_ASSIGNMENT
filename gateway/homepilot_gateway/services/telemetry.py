@@ -50,6 +50,7 @@ class AnomalyDetectorProtocol(Protocol):
 class CoreIotSinkProtocol(Protocol):
     async def publish_telemetry(self, readings: SensorReadings, ts: int) -> bool: ...
     async def publish_attributes(self, attrs: dict[str, Any]) -> bool: ...
+    async def publish_anomaly(self, event: dict[str, Any]) -> bool: ...
 
 
 class TelemetryService:
@@ -155,6 +156,7 @@ class TelemetryService:
         if event is None:
             return
         event.device_id = msg.device_id
+        await self._forward_anomaly(event)
         if not event.is_anomaly:
             self._bus.emit("anomaly_score", device_id=msg.device_id, score=event.score, is_anomaly=False)
             return
@@ -177,6 +179,20 @@ class TelemetryService:
             await self._automation.evaluate(readings)
         except Exception:
             log.exception("automation evaluation failed for this sample")
+
+    async def _forward_anomaly(self, event: AnomalyEvent) -> None:
+        """Send every verdict upstream, normal ones included.
+
+        A score that only appears when something is wrong cannot be charted
+        or thresholded on CoreIOT, and a missing value is indistinguishable
+        from a detector that stopped running.
+        """
+        if self._coreiot is None:
+            return
+        try:
+            await self._coreiot.publish_anomaly(event.model_dump(mode="json", by_alias=True))
+        except Exception:
+            log.debug("coreiot: anomaly forward failed", exc_info=True)
 
     async def _forward_coreiot(self, readings: SensorReadings, ts: int) -> None:
         if self._coreiot is None:
