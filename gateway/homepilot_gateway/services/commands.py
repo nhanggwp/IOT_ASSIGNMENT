@@ -214,6 +214,9 @@ class CommandService:
                 severity="warning", device_id=msg.device_id,
                 data={"command_id": msg.command_id, "action": msg.action.value},
             )
+            # A node that never publishes unasked has no other liveness
+            # signal: being asked and saying nothing is the signal.
+            self._registry.mark_unresponsive(msg.device_id)
             self._bus.emit("command_timeout", **result.to_dict())
             return result
         finally:

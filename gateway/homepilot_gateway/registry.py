@@ -168,11 +168,23 @@ class DeviceRegistry:
         Covers the case where a device vanishes without the broker noticing
         (power cut on a battery node, Wi-Fi dropout) so the LWT never fires.
         Returns the records whose state changed.
+
+        Silence only means something for a device that would otherwise be
+        talking. A sensor node publishes every few seconds, so its silence is
+        evidence. A controller node publishes on connect and then only when it
+        is commanded -- by design, since the contract gets its liveness from a
+        retained status plus the broker's Last Will. Sweeping those on a timer
+        declared a healthy, MQTT-connected controller offline a few minutes
+        after the last command, which is how this was found. So a device that
+        has never published telemetry is left to the LWT, and to
+        ``mark_unresponsive`` below: a direct question going unanswered.
         """
         now = now or now_ms()
         changed: list[DeviceRecord] = []
         for rec in self._devices.values():
-            if rec.online and now - rec.last_seen_ts > self._offline_after_ms:
+            if not rec.online or rec.telemetry_count == 0:
+                continue
+            if now - rec.last_seen_ts > self._offline_after_ms:
                 rec.online = False
                 changed.append(rec)
                 log.warning(
@@ -180,6 +192,21 @@ class DeviceRegistry:
                     rec.device_id, (now - rec.last_seen_ts) / 1000,
                 )
         return changed
+
+    def mark_unresponsive(self, device_id: str) -> DeviceRecord | None:
+        """Mark a device offline because it did not answer a command.
+
+        This is the liveness signal for a node that never speaks unasked: it
+        was asked, and it said nothing. Unlike the sweep this needs no timer
+        and no assumption about how chatty the device ought to be. A single
+        retained status, an ack or any telemetry puts it back online.
+        """
+        rec = self._devices.get(device_id)
+        if rec is None or not rec.online:
+            return None
+        rec.online = False
+        log.warning("registry: %s marked offline (no ack to a command)", device_id)
+        return rec
 
     def latest_readings(self) -> SensorReadings | None:
         """Most recent sensor sample across all devices.
