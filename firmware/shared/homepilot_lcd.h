@@ -25,14 +25,26 @@ class Lcd {
 
   // Tries the configured address, then the other common one. A backpack at
   // 0x3F instead of 0x27 is the single most common "my LCD is dead" cause.
-  bool begin() {
+  // `verbose` is false for the periodic re-probe that picks up a display
+  // plugged in after boot, so a node without one does not log every 5 s.
+  bool begin(bool verbose = true) {
     if (!probe(addr_)) {
-      const uint8_t alt = (addr_ == 0x27) ? 0x3F : 0x27;
-      if (probe(alt)) {
-        Serial.printf("[lcd] not at 0x%02X, found it at 0x%02X\n", addr_, alt);
-        addr_ = alt;
+      // A PCF8574 backpack can be strapped to any of 0x20-0x27, and the
+      // PCF8574A variant to 0x38-0x3F. 0x27 and 0x3F are only the most common;
+      // the Yolo:Bit kit's display answers at 0x21. 0x38 is skipped: it is the
+      // DHT20's address, and a node carrying both must not mistake one for the
+      // other.
+      static const uint8_t kCandidates[] = {0x27, 0x3F, 0x20, 0x21, 0x22, 0x23, 0x24,
+                                            0x25, 0x26, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E};
+      uint8_t found = 0;
+      for (uint8_t a : kCandidates) {
+        if (a != addr_ && probe(a)) { found = a; break; }
+      }
+      if (found != 0) {
+        Serial.printf("[lcd] not at 0x%02X, found it at 0x%02X\n", addr_, found);
+        addr_ = found;
       } else {
-        Serial.printf("[lcd] no PCF8574 at 0x%02X or 0x%02X\n", addr_, alt);
+        if (verbose) Serial.println("[lcd] no PCF8574 backpack at 0x20-0x27 or 0x39-0x3F");
         available_ = false;
         return false;
       }

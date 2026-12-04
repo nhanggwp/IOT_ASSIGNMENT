@@ -125,6 +125,14 @@ static FanState g_fan;
 static char g_lcdLine1[17] = "HomePilot";
 static char g_lcdLine2[17] = "booting...";
 
+// How long a set_lcd message stays up before the display returns to the
+// sensor readings.
+#ifndef HP_LCD_MESSAGE_MS
+#define HP_LCD_MESSAGE_MS 30000
+#endif
+static volatile uint32_t g_lcdMessageUntil = 0;
+static volatile bool g_lcdDirty = false;
+
 static CommandDeduper<32> g_dedup;
 static Lcd g_lcd;
 static WebServer g_http(80);
@@ -340,7 +348,10 @@ static const char* applyCommand(const String& action, JsonObjectConst params,
     const char* line2 = params["line2"] | "";
     strlcpy(g_lcdLine1, line1, sizeof(g_lcdLine1));
     strlcpy(g_lcdLine2, line2, sizeof(g_lcdLine2));
-    refreshLcd();
+    // Shown for a while, then the display goes back to the sensor readings.
+    // task_actuator does the drawing, so only one task ever talks to the LCD.
+    g_lcdMessageUntil = millis() + HP_LCD_MESSAGE_MS;
+    g_lcdDirty = true;
     return ACK_APPLIED;
   }
 
@@ -866,25 +877,62 @@ static void httpSelfTest() {
 }
 
 // ------------------------------------------------------------------ tasks --
+// The four sensor readings, as the sensor node sends them over ESP-NOW, laid
+// out for a 16x2 display:
+//
+//   T:27.2C H:56.6%
+//   L:703  Move:Yes
+//
+// A reading the sensor did not deliver shows as "--", never as 0, the same
+// rule the dashboard follows. With no ESP-NOW frame for 15 s the second line
+// says so, rather than freezing on old numbers.
+static void drawSensorScreen(uint32_t now) {
+  char l1[17], l2[17];
+  const float t = g_peerTempC, h = g_peerHumidity;
+  const int light = g_peerLightRaw;
+  const bool fresh = g_peerLastMs != 0 && (now - g_peerLastMs) < 15000;
+
+  if (!fresh) {
+    snprintf(l1, sizeof(l1), "HomePilot");
+    snprintf(l2, sizeof(l2), g_peerLastMs == 0 ? "waiting sensor" : "sensor offline");
+  } else {
+    char ts[8], hs[8], ls[6];
+    if (isnan(t)) snprintf(ts, sizeof(ts), "--"); else snprintf(ts, sizeof(ts), "%.1f", t);
+    if (isnan(h)) snprintf(hs, sizeof(hs), "--"); else snprintf(hs, sizeof(hs), "%.1f", h);
+    if (light < 0) snprintf(ls, sizeof(ls), "--"); else snprintf(ls, sizeof(ls), "%d", light);
+    snprintf(l1, sizeof(l1), "T:%sC H:%s%%", ts, hs);
+    snprintf(l2, sizeof(l2), "L:%-4s Move:%s", ls, g_peerMotion ? "Yes" : "No");
+  }
+  g_lcd.printLine(0, l1);
+  g_lcd.printLine(1, l2);
+}
+
 static void task_actuator(void* arg) {
   (void)arg;
   uint32_t lastLcd = 0;
+  uint32_t lastProbe = 0;
   for (;;) {
     const uint32_t now = millis();
-    // Refresh the status line once a second. The LCD is slow (each character
-    // is several I2C transactions), so this is not in the command path.
-    if (now - lastLcd > 1000) {
+
+    // A display plugged in after boot starts working without a reset.
+    if (!g_lcd.available() && now - lastProbe > 5000) {
+      lastProbe = now;
+      if (g_lcd.begin(/*verbose=*/false)) {
+        Serial.println("[lcd] display found -- showing sensor readings");
+        g_lcdDirty = true;
+      }
+    }
+
+    // Redraw once a second, or at once after a set_lcd. The LCD is slow (each
+    // character is several I2C transactions), so it stays out of the command
+    // path, and only this task ever writes to it.
+    if (g_lcd.available() && (g_lcdDirty || now - lastLcd > 1000)) {
       lastLcd = now;
-      if (g_lcd.available() && strlen(g_lcdLine2) == 0) {
-        char line[17];
-        if (!isnan(g_peerTempC)) {
-          snprintf(line, sizeof(line), "%.1fC L:%s F:%s", g_peerTempC,
-                   g_light.on ? "on" : "off", g_fan.on ? "on" : "off");
-        } else {
-          snprintf(line, sizeof(line), "L:%s F:%s %s", g_light.on ? "on" : "off",
-                   g_fan.on ? "on" : "off", g_net.connected() ? "" : "no mqtt");
-        }
-        g_lcd.printLine(1, line);
+      g_lcdDirty = false;
+      if ((int32_t)(g_lcdMessageUntil - now) > 0) {
+        refreshLcd();  // a set_lcd message is still up
+      } else {
+        drawSensorScreen(now);
       }
     }
     vTaskDelay(pdMS_TO_TICKS(100));
