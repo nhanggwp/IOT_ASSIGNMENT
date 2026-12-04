@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
@@ -251,7 +252,13 @@ class PhoWhisperService:
                 "16 kHz mono WAV, which is decoded without ffmpeg."
             )
 
-        out = Path(tempfile.mkstemp(suffix=".wav", prefix="homepilot-stt-")[1])
+        # mkstemp hands back an open descriptor as well as the name. Close it at
+        # once: on Windows a file with an open handle cannot be deleted, so
+        # leaving it open made every browser recording fail with
+        # "PermissionError: [WinError 32]" when the temp WAV was cleaned up.
+        fd, name = tempfile.mkstemp(suffix=".wav", prefix="homepilot-stt-")
+        os.close(fd)
+        out = Path(name)
         proc = subprocess.run(
             [
                 "ffmpeg", "-nostdin", "-y", "-i", str(path),
