@@ -10,8 +10,11 @@ This keeps:
   * every ``[sensors]`` reading;
   * every ``[espnow]`` line, except that a ``controller:`` reply is printed
     only when the light, fan or last rule changes (the RTT is ignored);
+  * every ``[net]`` line, which only appears when Wi-Fi or MQTT changes
+    state, so stopping the broker shows up as ``mqtt: failed`` while the
+    ``[espnow]`` lines carry on;
 
-and drops ``[mqtt]`` and Wi-Fi lines. ``--all`` prints everything.
+and drops the 5-second ``[mqtt] telemetry`` lines. ``--all`` prints everything.
 
 ``pio device monitor`` refuses to run with its output piped, so this talks to
 the port directly. pyserial ships with PlatformIO, hence the interpreter:
@@ -42,7 +45,7 @@ def keep(line: str, last_reply: list[str]) -> bool:
             return False
         last_reply[0] = state
         return True
-    return line.startswith("[sensors]") or line.startswith("[espnow]")
+    return line.startswith(("[sensors]", "[espnow]", "[net]"))
 
 
 def main() -> int:
