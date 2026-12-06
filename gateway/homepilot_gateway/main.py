@@ -163,13 +163,25 @@ async def _build_services(app: FastAPI, settings: Settings) -> None:
 
     # --- optional: speech-to-text ---
     if settings.stt_enabled:
-        from homepilot_ai.stt import PhoWhisperService
+        from homepilot_ai.stt import DeepSeekASRService, FallbackSTTService, PhoWhisperService
 
-        app.state.stt = PhoWhisperService(
+        phowhisper = PhoWhisperService(
             model_name=settings.stt_model,
             language=settings.stt_language,
             device=settings.stt_device,
         )
+        if settings.stt_engine == "deepseek":
+            app.state.stt = FallbackSTTService(
+                primary=DeepSeekASRService(
+                    api_key=settings.deepseek_api_key,
+                    base_url=settings.deepseek_base_url,
+                    language=settings.stt_language,
+                ),
+                fallback=phowhisper,
+            )
+            log.info("stt: DeepSeek ASR (audio sent to DeepSeek), PhoWhisper as fallback")
+        else:
+            app.state.stt = phowhisper
     else:
         app.state.stt = None
 

@@ -26,6 +26,13 @@ SUY LUẬN NGỮ CẢNH
 - "Trời tối quá" → đọc mức sáng, bật đèn nếu tối.
 - Nhiều yêu cầu trong một câu thì gọi nhiều tool.
 
+CÂU BỊ NGHE SAI
+- Tin nhắn có thể đến từ nhận dạng giọng nói và bị sai vài chữ. Nếu câu nghe
+  gần giống một lệnh với thiết bị đang có thì hiểu theo lệnh đó, ví dụ:
+  "bật quà", "bất quang" → bật quạt; "tết nền", "tóc đen" → tắt đèn;
+  "hiện trữ" → hiện chữ. Nói rõ bạn đã hiểu thành lệnh gì.
+- Nếu không đoán chắc được thì hỏi lại, đừng điều khiển thiết bị.
+
 MÀU SẮC
 - "xanh" mơ hồ: có thể là xanh dương hoặc xanh lá. Mặc định hệ thống hiểu là
   xanh dương; nếu ngữ cảnh không rõ, hãy nói rõ bạn đã chọn xanh dương và hỏi
