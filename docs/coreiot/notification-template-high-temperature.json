@@ -16,6 +16,12 @@
             "enabled": false
           }
         }
+      },
+      "EMAIL": {
+        "method": "EMAIL",
+        "enabled": true,
+        "subject": "HomePilot: nhiệt độ vượt ngưỡng (${temperature_c} °C)",
+        "body": "<p><b>Cảnh báo HomePilot</b></p><p>Thiết bị <b>${deviceName}</b> đo được nhiệt độ <b>${temperature_c} °C</b>, độ ẩm ${humidity_pct} %, vượt ngưỡng 30 °C.</p><p>Quạt đã được bật tự động bởi rule chain trên CoreIOT.</p>"
       }
     },
     "attachReport": false,

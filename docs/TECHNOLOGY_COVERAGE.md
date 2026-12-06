@@ -278,6 +278,11 @@ do..."*. The telemetry is lifted into metadata before the alarm node so the
 `${temperature_c}` placeholder survives it; `templateId` is an entity-id
 object, not a bare UUID.
 
+*Added 2026-12-07:* the same template now also has an EMAIL delivery method
+(subject and body carry `${temperature_c}` and `${humidity_pct}`) to the
+tenant administrators. The tenant offers WEB, EMAIL, MICROSOFT_TEAMS and
+MOBILE_APP; SMS is not available. No email has been observed in an inbox yet.
+
 ---
 
 ## T14 — OTA Firmware Update (CoreIOT)
