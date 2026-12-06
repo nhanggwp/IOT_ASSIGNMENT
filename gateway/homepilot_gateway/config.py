@@ -74,6 +74,10 @@ class Settings(BaseSettings):
 
     # ------------------------------------------------------------------ stt --
     stt_enabled: bool = True
+    #: "deepseek": DeepSeek's hosted ASR (sends audio to api.deepseek.com, uses
+    #: DEEPSEEK_API_KEY), with PhoWhisper as the fallback when it is unreachable.
+    #: "phowhisper": local PhoWhisper only; audio never leaves the machine.
+    stt_engine: Literal["deepseek", "phowhisper"] = "phowhisper"
     stt_model: str = "vinai/PhoWhisper-small"
     stt_language: str = "vi"
     stt_device: str = "cpu"

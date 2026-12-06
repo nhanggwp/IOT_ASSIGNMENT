@@ -68,7 +68,17 @@ export function DeviceControls({ device }: { device: Device | null }) {
   const [line2, setLine2] = useState("");
   const mounted = useRef(true);
 
-  useEffect(() => () => void (mounted.current = false), []);
+  // Set true on every mount, not only at creation: React StrictMode (on in dev)
+  // mounts, unmounts and remounts each component once. Clearing the flag in the
+  // cleanup without setting it again left it false for the component's whole
+  // life, so after the first command `pending` was never cleared and every
+  // button stayed disabled behind a spinner.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // Follow the device for the slider positions, but don't fight the user while
   // a command of theirs is in flight.

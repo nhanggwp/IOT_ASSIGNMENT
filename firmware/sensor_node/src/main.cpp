@@ -390,6 +390,10 @@ static void task_espnow(void* arg) {
     if (reason == espnow::REASON_MOTION) {
       Serial.printf("[espnow] motion edge -> sent seq=%u at once\n", (unsigned)f.hdr.seq);
     }
+    // What was just sent, so the sensors can be checked on the bench even when
+    // MQTT is down (the MQTT task is the only other place readings are printed).
+    Serial.printf("[sensors] light_raw=%d motion=%d temp=%s\n", f.lightRaw, f.motion,
+                  f.tempCenti == espnow::TEMP_ABSENT ? "absent" : String(f.tempCenti / 100.0f, 1).c_str());
 
     if (g_stateFresh) {
       g_stateFresh = false;

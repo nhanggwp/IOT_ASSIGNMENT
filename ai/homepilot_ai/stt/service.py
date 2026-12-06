@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
@@ -229,48 +230,58 @@ class PhoWhisperService:
 
     # -------------------------------------------------------- audio prep --
     def _prepare_audio(self, path: Path) -> tuple[Path, float | None]:
-        """Return a 16 kHz mono WAV plus its duration.
+        return prepare_audio(path)
 
-        Browsers record WebM/Opus, which the ASR pipeline cannot read directly,
-        so ffmpeg converts it. A WAV that is already 16 kHz mono is passed
-        straight through.
-        """
-        if path.suffix.lower() == ".wav":
-            try:
-                with wave.open(str(path), "rb") as w:
-                    duration = w.getnframes() / float(w.getframerate() or TARGET_SAMPLE_RATE)
-                    if w.getframerate() == TARGET_SAMPLE_RATE and w.getnchannels() == 1:
-                        return path, duration
-            except wave.Error:
-                pass  # not a readable WAV; let ffmpeg try
 
-        if not shutil.which("ffmpeg"):
-            raise STTError(
-                f"cannot decode {path.suffix or 'this audio'}: ffmpeg is not installed. "
-                "Install it (brew install ffmpeg / apt install ffmpeg), or send "
-                "16 kHz mono WAV, which is decoded without ffmpeg."
-            )
+def prepare_audio(path: Path) -> tuple[Path, float | None]:
+    """Return a 16 kHz mono WAV plus its duration.
 
-        out = Path(tempfile.mkstemp(suffix=".wav", prefix="homepilot-stt-")[1])
-        proc = subprocess.run(
-            [
-                "ffmpeg", "-nostdin", "-y", "-i", str(path),
-                "-ar", str(TARGET_SAMPLE_RATE), "-ac", "1", "-f", "wav", str(out),
-            ],
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-        if proc.returncode != 0:
-            out.unlink(missing_ok=True)
-            tail = proc.stderr.decode(errors="replace")[-300:]
-            raise STTError(f"ffmpeg could not decode the audio: {tail}")
+    Browsers record WebM/Opus, which the ASR pipeline cannot read directly,
+    so ffmpeg converts it. A WAV that is already 16 kHz mono is passed
+    straight through.
+    """
+    if path.suffix.lower() == ".wav":
         try:
-            with wave.open(str(out), "rb") as w:
-                duration = w.getnframes() / float(w.getframerate())
+            with wave.open(str(path), "rb") as w:
+                duration = w.getnframes() / float(w.getframerate() or TARGET_SAMPLE_RATE)
+                if w.getframerate() == TARGET_SAMPLE_RATE and w.getnchannels() == 1:
+                    return path, duration
         except wave.Error:
-            duration = None
-        return out, duration
+            pass  # not a readable WAV; let ffmpeg try
+
+    if not shutil.which("ffmpeg"):
+        raise STTError(
+            f"cannot decode {path.suffix or 'this audio'}: ffmpeg is not installed. "
+            "Install it (brew install ffmpeg / apt install ffmpeg), or send "
+            "16 kHz mono WAV, which is decoded without ffmpeg."
+        )
+
+    # mkstemp hands back an open descriptor as well as the name. Close it at
+    # once: on Windows a file with an open handle cannot be deleted, so
+    # leaving it open made every browser recording fail with
+    # "PermissionError: [WinError 32]" when the temp WAV was cleaned up.
+    fd, name = tempfile.mkstemp(suffix=".wav", prefix="homepilot-stt-")
+    os.close(fd)
+    out = Path(name)
+    proc = subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-y", "-i", str(path),
+            "-ar", str(TARGET_SAMPLE_RATE), "-ac", "1", "-f", "wav", str(out),
+        ],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    if proc.returncode != 0:
+        out.unlink(missing_ok=True)
+        tail = proc.stderr.decode(errors="replace")[-300:]
+        raise STTError(f"ffmpeg could not decode the audio: {tail}")
+    try:
+        with wave.open(str(out), "rb") as w:
+            duration = w.getnframes() / float(w.getframerate())
+    except wave.Error:
+        duration = None
+    return out, duration
 
 
 @dataclass
