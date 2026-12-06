@@ -268,7 +268,7 @@
       },
       {
         "type": "org.thingsboard.rule.engine.transform.TbTransformMsgNode",
-        "name": "Soan lenh bat den",
+        "name": "Soan lenh bat den XANH DUONG",
         "debugSettings": {
           "failuresEnabled": true,
           "allEnabled": false,
@@ -279,8 +279,8 @@
         "configurationVersion": 0,
         "configuration": {
           "scriptLang": "TBEL",
-          "jsScript": "return {msg: {\"method\": \"setLightState\", \"params\": true}, metadata: metadata, msgType: msgType};",
-          "tbelScript": "return {msg: {\"method\": \"setLightState\", \"params\": true}, metadata: metadata, msgType: msgType};"
+          "jsScript": "return {msg: {\"method\": \"setLightColor\", \"params\": {\"color\": \"#0000FF\"}}, metadata: metadata, msgType: msgType};",
+          "tbelScript": "return {msg: {\"method\": \"setLightColor\", \"params\": {\"color\": \"#0000FF\"}}, metadata: metadata, msgType: msgType};"
         },
         "additionalInfo": {
           "layoutX": 760,

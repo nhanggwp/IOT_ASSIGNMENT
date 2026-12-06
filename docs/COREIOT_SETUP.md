@@ -246,7 +246,7 @@ HomePilot Smart Rules                v
     |
     |-- Success --> Co chuyen dong va troi toi     msg.motion == true && msg.light_raw < 500
                       |-- True  --> Chuyen dong khi troi toi  (alarm, MINOR)
-                      |                |-- Created --> Soan lenh bat den --> RPC setLightState true
+                      |                |-- Created --> Soan lenh bat den XANH DUONG --> RPC setLightColor #0000FF
                       |-- False --> Sang lai: xoa canh bao
 ```
 

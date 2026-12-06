@@ -254,6 +254,13 @@ The RPC is gated on the alarm node's `Created` output, so the alarm is the
 de-bounce. Schema, metadata-vs-body placeholders and the `debugSettings`
 pitfalls are written down in `docs/COREIOT_SETUP.md` §6.
 
+*Changed 2026-12-07:* the dark-room rule now sends `setLightColor`
+`{"color": "#0000FF"}` instead of `setLightState true`, so a light the cloud
+turned on is blue while the board's own offline rule (R1, T06) turns it on
+white, and the two can be told apart on camera. The observation in the table
+above was made with `setLightState`; the blue variant has not been re-verified
+on the live tenant yet.
+
 *Known sensitivity:* the temperature filter treats a message **without**
 `temperature_c` as false, so any telemetry message that lacks it clears the
 alarm and turns the fan off. The gateway now never sends such a message (see
