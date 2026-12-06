@@ -102,7 +102,7 @@ class TestConfiguration:
         names = {s["function"]["name"] for s in specs}
         assert {
             "get_temperature", "get_humidity", "get_light_level", "get_motion_status",
-            "get_device_status", "set_light", "set_fan",
+            "get_device_status", "set_light", "set_fan", "set_lcd", "blink_morse",
             "create_automation", "list_automations", "delete_automation",
         } == names
         for s in specs:
@@ -341,7 +341,7 @@ class TestRequestShape:
         assert req["messages"][0]["role"] == "system"
         assert "HomePilot" in req["messages"][0]["content"]
         assert req["tool_choice"] == "auto"
-        assert len(req["tools"]) == 10
+        assert len(req["tools"]) == 12
 
     async def test_history_is_replayed(self, app, virtual_device, make_agent):
         scripted = ScriptedDeepSeek(assistant_text("Rồi."))

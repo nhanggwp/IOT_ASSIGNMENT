@@ -23,6 +23,7 @@ Design rules, in priority order:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from typing import Any, Literal
 from homepilot_contracts import CommandAction, CommandOrigin, PowerState
 from pydantic import BaseModel, Field, ValidationError
 
+from . import morse
 from .colors import describe, is_ambiguous, parse_color
 
 log = logging.getLogger("homepilot.llm.tools")
@@ -63,6 +65,19 @@ class SetFanArgs(BaseModel):
     model_config = {"extra": "ignore"}
     state: Literal["on", "off"]
     speed: int | None = Field(default=None, ge=0, le=100)
+
+
+class SetLcdArgs(BaseModel):
+    model_config = {"extra": "ignore"}
+    line1: str = Field(default="", max_length=64)
+    line2: str = Field(default="", max_length=64)
+
+
+class BlinkMorseArgs(BaseModel):
+    model_config = {"extra": "ignore"}
+    text: str = Field(min_length=1, max_length=40)
+    color: str | None = None
+    unit_ms: int = Field(default=300, ge=150, le=1000)
 
 
 class CreateAutomationArgs(BaseModel):
@@ -114,6 +129,7 @@ class ToolRegistry:
         self._automation = automation
         self._db = db
         self._tools: dict[str, Tool] = {}
+        self._morse_task: asyncio.Task[None] | None = None
         self._build()
 
     # ------------------------------------------------------------- public --
@@ -218,6 +234,38 @@ class ToolRegistry:
                     "speed": {"type": "integer", "minimum": 0, "maximum": 100},
                 },
                 ["state"],
+            ),
+        )
+        add(
+            "set_lcd",
+            "Hiện chữ lên màn hình LCD 16x2 của bộ điều khiển (2 dòng, mỗi dòng tối đa "
+            "16 ký tự). Dấu tiếng Việt sẽ bị bỏ vì LCD không hiển thị được. Chữ hiện "
+            "khoảng 30 giây rồi màn hình quay lại số đo cảm biến.",
+            SetLcdArgs, self._set_lcd,
+            _obj(
+                {
+                    "line1": {"type": "string", "description": "Dòng trên, tối đa 16 ký tự"},
+                    "line2": {"type": "string", "description": "Dòng dưới, tối đa 16 ký tự"},
+                },
+                ["line1"],
+            ),
+        )
+        add(
+            "blink_morse",
+            "Nháy đèn RGB theo mã Morse quốc tế cho một đoạn chữ ngắn (tối đa 40 ký tự; "
+            "dấu tiếng Việt bị bỏ). Chạy nền, tool trả về ngay kèm thời lượng ước tính; "
+            "xong thì đèn trở lại trạng thái trước đó.",
+            BlinkMorseArgs, self._blink_morse,
+            _obj(
+                {
+                    "text": {"type": "string", "description": "Đoạn chữ cần nháy"},
+                    "color": {"type": "string", "description": "Màu đèn khi sáng, mặc định trắng"},
+                    "unit_ms": {
+                        "type": "integer", "minimum": 150, "maximum": 1000,
+                        "description": "Độ dài một chấm (ms), mặc định 300",
+                    },
+                },
+                ["text"],
             ),
         )
         add(
@@ -347,6 +395,88 @@ class ToolRegistry:
         )
         return _command_out(result)
 
+    async def _set_lcd(self, args: SetLcdArgs) -> dict[str, Any]:
+        l1, l2 = morse.to_ascii(args.line1), morse.to_ascii(args.line2)
+        truncated = len(l1) > 16 or len(l2) > 16
+        params = {"line1": l1[:16], "line2": l2[:16]}
+        result = await self._commands.send(
+            CommandAction.SET_LCD, params, issued_by=CommandOrigin.LLM
+        )
+        out = _command_out(result)
+        out["shown"] = params
+        if truncated:
+            out["note"] = "Một dòng dài hơn 16 ký tự nên đã bị cắt."
+        return out
+
+    async def _blink_morse(self, args: BlinkMorseArgs) -> dict[str, Any]:
+        if self._morse_task is not None and not self._morse_task.done():
+            raise ToolError("Đèn đang nháy một đoạn Morse khác; đợi xong rồi thử lại.")
+        codes = morse.encode(args.text)
+        if not any(c != "/" for c in codes):
+            raise ToolError("Đoạn chữ không có ký tự nào nháy được bằng Morse.")
+        rgb = parse_color(args.color or "trắng")
+        if rgb is None:
+            raise ToolError(f"Không nhận ra màu {args.color!r}.")
+        steps = morse.timeline(codes, args.unit_ms / 1000)
+        seconds = round(sum(d for _, d in steps), 1)
+
+        self._morse_task = asyncio.create_task(self._run_morse(steps, rgb.model_dump()))
+        out: dict[str, Any] = {
+            "status": "started",
+            "text_sent": morse.to_ascii(args.text),
+            "morse": " ".join(codes),
+            "estimated_seconds": seconds,
+        }
+        if skipped := morse.unsupported(args.text):
+            out["skipped_characters"] = skipped
+        return out
+
+    async def _run_morse(self, steps: list[tuple[bool, float]], color: dict[str, int]) -> None:
+        """Drive the light through the timeline, then put it back as it was.
+
+        Edges are scheduled against the clock, not chained sleeps: each command
+        waits for the device's ack, and subtracting that latency keeps the
+        rhythm readable instead of every dot stretching by a round trip.
+        """
+        prev = self._light_state()
+        loop = asyncio.get_running_loop()
+        t = loop.time()
+        try:
+            for on, dur in steps:
+                params: dict[str, Any] = {"state": "on" if on else "off"}
+                if on:
+                    params.update(color=color, brightness=100)
+                await self._commands.send(
+                    CommandAction.SET_LIGHT, params, issued_by=CommandOrigin.LLM
+                )
+                t += dur
+                await asyncio.sleep(max(0.0, t - loop.time()))
+        except Exception:
+            log.exception("morse: blinking stopped early")
+        finally:
+            restore: dict[str, Any] = {"state": "off"}
+            if prev is not None and prev.get("state") == "on":
+                restore = {
+                    "state": "on",
+                    "color": prev.get("color"),
+                    "brightness": prev.get("brightness", 100),
+                }
+            try:
+                await self._commands.send(
+                    CommandAction.SET_LIGHT, restore, issued_by=CommandOrigin.LLM
+                )
+            except Exception:
+                log.exception("morse: could not restore the light")
+
+    def _light_state(self) -> dict[str, Any] | None:
+        """The light as the controller last reported it (the sensor node has none)."""
+        target = self._commands.resolve_device(None)
+        for dev in self._registry.as_list():
+            if dev.get("device_id") == target and dev.get("light"):
+                light = dev["light"]
+                return {k: light.get(k) for k in ("state", "color", "brightness")}
+        return None
+
     # --------------------------------------------------------- automation --
     async def _create_automation(self, args: CreateAutomationArgs) -> dict[str, Any]:
         from homepilot_gateway.services.automation import AutomationError, describe_rule
@@ -386,7 +516,10 @@ class ToolRegistry:
     async def _preview(self, name: str, args: BaseModel) -> dict[str, Any]:
         """Describe what a confirmation-gated tool *would* do, without doing it."""
         from homepilot_gateway.services.automation import (
-            AutomationError, describe_rule, validate_action, validate_condition,
+            AutomationError,
+            describe_rule,
+            validate_action,
+            validate_condition,
         )
 
         if name == "create_automation":
