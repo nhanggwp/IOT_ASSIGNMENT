@@ -216,7 +216,7 @@
       },
       {
         "type": "org.thingsboard.rule.engine.filter.TbJsFilterNode",
-        "name": "Co chuyen dong va troi toi",
+        "name": "Do am > 82%",
         "debugSettings": {
           "failuresEnabled": true,
           "allEnabled": false,
@@ -227,8 +227,8 @@
         "configurationVersion": 0,
         "configuration": {
           "scriptLang": "TBEL",
-          "jsScript": "return msg.motion == true && msg.light_raw != null && msg.light_raw < 500;",
-          "tbelScript": "return msg.motion == true && msg.light_raw != null && msg.light_raw < 500;"
+          "jsScript": "return msg.humidity_pct != null && msg.humidity_pct > 82;",
+          "tbelScript": "return msg.humidity_pct != null && msg.humidity_pct > 82;"
         },
         "additionalInfo": {
           "layoutX": 280,
@@ -237,7 +237,7 @@
       },
       {
         "type": "org.thingsboard.rule.engine.action.TbCreateAlarmNode",
-        "name": "Chuyen dong khi troi toi",
+        "name": "Canh bao do am cao",
         "debugSettings": {
           "failuresEnabled": true,
           "allEnabled": false,
@@ -247,7 +247,7 @@
         "queueName": null,
         "configurationVersion": 0,
         "configuration": {
-          "alarmType": "Motion in the dark",
+          "alarmType": "High humidity",
           "severity": "MINOR",
           "scriptLang": "TBEL",
           "alarmDetailsBuildJs": "var details = {};\nreturn details;",
@@ -308,7 +308,7 @@
       },
       {
         "type": "org.thingsboard.rule.engine.action.TbClearAlarmNode",
-        "name": "Sang lai: xoa canh bao",
+        "name": "Het am: xoa canh bao",
         "debugSettings": {
           "failuresEnabled": true,
           "allEnabled": false,
@@ -318,7 +318,7 @@
         "queueName": null,
         "configurationVersion": 0,
         "configuration": {
-          "alarmType": "Motion in the dark",
+          "alarmType": "High humidity",
           "scriptLang": "TBEL",
           "alarmDetailsBuildJs": "var details = {};\nreturn details;",
           "alarmDetailsBuildTbel": "var details = {};\nreturn details;"
@@ -347,6 +347,46 @@
         "additionalInfo": {
           "layoutX": 430,
           "layoutY": 120
+        }
+      },
+      {
+        "type": "org.thingsboard.rule.engine.transform.TbTransformMsgNode",
+        "name": "Soan lenh tat den",
+        "debugSettings": {
+          "failuresEnabled": true,
+          "allEnabled": false,
+          "allEnabledUntil": 1795534503621
+        },
+        "singletonMode": false,
+        "queueName": null,
+        "configurationVersion": 0,
+        "configuration": {
+          "scriptLang": "TBEL",
+          "jsScript": "return {msg: {\"method\": \"setLightState\", \"params\": false}, metadata: metadata, msgType: msgType};",
+          "tbelScript": "return {msg: {\"method\": \"setLightState\", \"params\": false}, metadata: metadata, msgType: msgType};"
+        },
+        "additionalInfo": {
+          "layoutX": 760,
+          "layoutY": 530
+        }
+      },
+      {
+        "type": "org.thingsboard.rule.engine.rpc.TbSendRPCRequestNode",
+        "name": "RPC tat den",
+        "debugSettings": {
+          "failuresEnabled": true,
+          "allEnabled": false,
+          "allEnabledUntil": 1795534503621
+        },
+        "singletonMode": false,
+        "queueName": null,
+        "configurationVersion": 0,
+        "configuration": {
+          "timeoutInSeconds": 15
+        },
+        "additionalInfo": {
+          "layoutX": 1000,
+          "layoutY": 530
         }
       }
     ],
@@ -419,6 +459,16 @@
       {
         "fromIndex": 14,
         "toIndex": 2,
+        "type": "Success"
+      },
+      {
+        "fromIndex": 13,
+        "toIndex": 15,
+        "type": "Cleared"
+      },
+      {
+        "fromIndex": 15,
+        "toIndex": 16,
         "type": "Success"
       }
     ],

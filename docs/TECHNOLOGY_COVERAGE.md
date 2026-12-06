@@ -241,7 +241,7 @@ the method table, parameter coercion across widget shapes, provenance
 ## T12 — CoreIOT RuleChain
 
 **Level: V1.** A rule chain in the live tenant —
-`docs/coreiot/rulechain-homepilot-smart-rules.json`, 15 nodes — decides
+`docs/coreiot/rulechain-homepilot-smart-rules.json`, 17 nodes (15 when the table below was measured) — decides
 without the browser open, and both rules fired on real readings:
 
 | Rule | Observed |
@@ -254,12 +254,13 @@ The RPC is gated on the alarm node's `Created` output, so the alarm is the
 de-bounce. Schema, metadata-vs-body placeholders and the `debugSettings`
 pitfalls are written down in `docs/COREIOT_SETUP.md` §6.
 
-*Changed 2026-12-07:* the dark-room rule now sends `setLightColor`
-`{"color": "#0000FF"}` instead of `setLightState true`, so a light the cloud
-turned on is blue while the board's own offline rule (R1, T06) turns it on
-white, and the two can be told apart on camera. The observation in the table
-above was made with `setLightState`; the blue variant has not been re-verified
-on the live tenant yet.
+*Changed 2026-12-07:* the second rule used the same condition as the
+board's own offline rule (R1, T06: motion and `light_raw < 500`), so on camera
+the two could not be told apart. It is now `humidity_pct > 82` → alarm
+`High humidity` (MINOR) → `setLightColor` `{"color": "#0000FF"}`, and clearing
+the alarm sends `setLightState false`. The second row of the table above was
+measured on the old motion-and-dark rule; the humidity rule has not been
+verified on the live tenant yet.
 
 *Known sensitivity:* the temperature filter treats a message **without**
 `temperature_c` as false, so any telemetry message that lacks it clears the

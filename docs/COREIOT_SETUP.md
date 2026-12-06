@@ -244,10 +244,11 @@ HomePilot Smart Rules                v
     |                 |-- False --> Het nong: xoa canh bao
     |                                  |-- Cleared --> Soan lenh tat quat --> RPC setFanState false
     |
-    |-- Success --> Co chuyen dong va troi toi     msg.motion == true && msg.light_raw < 500
-                      |-- True  --> Chuyen dong khi troi toi  (alarm, MINOR)
+    |-- Success --> Do am > 82%     msg.humidity_pct > 82
+                      |-- True  --> Canh bao do am cao  (alarm "High humidity", MINOR)
                       |                |-- Created --> Soan lenh bat den XANH DUONG --> RPC setLightColor #0000FF
-                      |-- False --> Sang lai: xoa canh bao
+                      |-- False --> Het am: xoa canh bao
+                                       |-- Cleared --> Soan lenh tat den --> RPC setLightState false
 ```
 
 Two design points worth keeping:
