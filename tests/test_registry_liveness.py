@@ -286,6 +286,13 @@ def test_offline_status_does_not_roll_the_firmware_back() -> None:
     assert rec.ip == "10.0.0.5"
 
 
+def test_retained_will_still_tells_a_fresh_gateway_the_firmware() -> None:
+    """Started after the node, the gateway may find only the retained will."""
+    reg = DeviceRegistry(offline_after_s=GRACE_S)
+    rec = reg.apply_status(_will("sensor-1", now_ms(), firmware="sensor-0.4.0"))
+    assert rec.firmware == "sensor-0.4.0"
+
+
 def test_status_handler_ignores_the_stale_will() -> None:
     """Nothing downstream sees it: no offline flag, no CoreIOT disconnect."""
     from homepilot_gateway.services.telemetry import TelemetryService

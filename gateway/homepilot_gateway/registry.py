@@ -193,10 +193,14 @@ class DeviceRegistry:
         rec.role = msg.role
         rec.mode = msg.mode
         if msg.online:
-            # An offline status is the will, written at boot by whichever
-            # image was running then; it says nothing current about the
-            # address or the firmware.
             rec.ip = msg.ip or rec.ip
+            rec.firmware = msg.firmware or rec.firmware
+        elif rec.firmware == DeviceRecord.firmware:
+            # An offline status is the will, written at boot by whichever
+            # image was running then, so it must not overwrite a version the
+            # node has since announced. With nothing better known -- the
+            # gateway started and found only the retained will -- it is still
+            # the best guess there is.
             rec.firmware = msg.firmware or rec.firmware
         rec.last_seen_ts = msg.ts
         return rec
