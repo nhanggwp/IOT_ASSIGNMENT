@@ -193,6 +193,47 @@ static Net::Config makeNetConfig() {
 static Net g_net(makeNetConfig());
 
 // ------------------------------------------------------------- actuators --
+#if HP_LED_MODE == HP_LED_MODE_WS2812
+#ifndef HP_WS2812_COUNT
+#define HP_WS2812_COUNT 1
+#endif
+// Writes one colour to every pixel of the chain. The core's neopixelWrite()
+// sends a single pixel, which on a module with several WS2812s in series
+// drives only the first: the rest keep whatever they latched, and one of the
+// Yolo:Bit module's four stayed lit through every command that way. Sending
+// more pixels than the chain has is harmless -- the extra bits fall off the
+// end -- so the count only has to be at least the real one.
+static void writePixels(uint8_t r, uint8_t g, uint8_t b) {
+  static rmt_data_t bits[24 * HP_WS2812_COUNT];
+  const uint8_t grb[3] = {g, r, b};  // WS2812 wire order
+  size_t i = 0;
+  for (int px = 0; px < HP_WS2812_COUNT; px++) {
+    for (int c = 0; c < 3; c++) {
+      for (int bit = 7; bit >= 0; bit--) {
+        const bool one = grb[c] & (1 << bit);
+        bits[i].level0 = 1;
+        bits[i].duration0 = one ? 8 : 4;  // 100 ns ticks: 0.8 / 0.4 us high
+        bits[i].level1 = 0;
+        bits[i].duration1 = one ? 4 : 8;
+        i++;
+      }
+    }
+  }
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  static bool ready = false;
+  if (!ready) ready = rmtInit(HP_PIN_WS2812, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_2, 10000000);
+  if (ready) rmtWrite(HP_PIN_WS2812, bits, i, RMT_WAIT_FOR_EVER);
+#else
+  static rmt_obj_t* rmt = nullptr;
+  if (rmt == nullptr) {
+    rmt = rmtInit(HP_PIN_WS2812, RMT_TX_MODE, RMT_MEM_128);
+    if (rmt != nullptr) rmtSetTick(rmt, 100);
+  }
+  if (rmt != nullptr) rmtWriteBlocking(rmt, bits, i);
+#endif
+}
+#endif
+
 static void applyLight() {
 #if HP_LED_MODE == HP_LED_MODE_PWM
   // Brightness scales the colour rather than using a separate dimmer: with
@@ -203,8 +244,7 @@ static void applyLight() {
   pwmWrite(HP_PIN_LED_B, HP_LEDC_CH_LED_B, (uint32_t)(g_light.b * scale));
 #else
   const uint8_t scale = g_light.on ? g_light.brightness : 0;
-  neopixelWrite(HP_PIN_WS2812, (g_light.r * scale) / 100, (g_light.g * scale) / 100,
-                (g_light.b * scale) / 100);
+  writePixels((g_light.r * scale) / 100, (g_light.g * scale) / 100, (g_light.b * scale) / 100);
 #endif
 }
 
