@@ -123,9 +123,16 @@ export function DeviceControls({ device }: { device: Device | null }) {
         title="Thiết bị"
         aside={
           device ? (
-            <Chip tone={device.online ? "live" : "alert"} dot>
-              {device.online ? "đang online" : "offline"}
-            </Chip>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {/* The version the board itself reports, so an OTA update
+               * shows here as soon as the rebooted node announces itself. */}
+              {device.firmware ? (
+                <Chip tone="select">Firmware v{device.firmware}</Chip>
+              ) : null}
+              <Chip tone={device.online ? "live" : "alert"} dot>
+                {device.online ? "đang online" : "offline"}
+              </Chip>
+            </div>
           ) : (
             <Chip>chưa có thiết bị</Chip>
           )
