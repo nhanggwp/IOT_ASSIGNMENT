@@ -1145,6 +1145,23 @@ void setup() {
   applyLight();
   applyFan();
 
+#if defined(HP_OTA_MINOR) && HP_OTA_MINOR >= 1
+  // 1.1 and later: the light shows purple for two seconds at boot, so the
+  // reboot after an OTA update is visibly the new image starting. 1.0 has no
+  // flash, and nothing else differs between the two images.
+  {
+    const LightState saved = g_light;
+    g_light.on = true;
+    g_light.r = 160; g_light.g = 0; g_light.b = 255;
+    g_light.brightness = 100;
+    applyLight();
+    Serial.printf("[ota] firmware %s: purple boot flash\n", FIRMWARE_VERSION);
+    delay(2000);
+    g_light = saved;
+    applyLight();
+  }
+#endif
+
   Wire.begin(HP_PIN_I2C_SDA, HP_PIN_I2C_SCL);
   Wire.setClock(100000);
   if (g_lcd.begin()) {

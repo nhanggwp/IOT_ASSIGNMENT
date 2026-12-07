@@ -306,7 +306,9 @@ Telemetry: `current_fw_title`, `current_fw_version`, `fw_state`, `fw_error`.
 
 Targets on the course platform (ESP32-S3): `yolobit_ota_usb` (1.0) and
 `yolobit_ota_wifi` (1.1) for the Yolo:Bit S3, 16 MB, `default_16MB.csv`
-(two 6.25 MB app slots). Package title `HomePilot-controller-yolobit_s3`; the
+(two 6.25 MB app slots). The two images are the same program except that
+1.1 shows the light purple for two seconds at boot, so the reboot after an
+update is visible on camera. Package title `HomePilot-controller-yolobit_s3`; the
 board tag is in the title and the marker, so an ESP32-classic package
 (`ota_usb`/`ota_wifi`, kept) is refused by the S3 and vice versa. Steps:
 `docs/coreiot/OTA_T14.md`.
