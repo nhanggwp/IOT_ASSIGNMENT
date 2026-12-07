@@ -28,6 +28,15 @@ from homepilot_contracts import (
 
 log = logging.getLogger(__name__)
 
+# The ``reason`` the firmware writes into its Last Will (buildLastWill in
+# firmware/shared/homepilot_messages.h).
+WILL_REASON = "connection lost"
+
+# How soon after a node's ``online`` a will is taken to be the previous
+# session's. The nodes use a 30 s keepalive, so a broker gives up on a silent
+# session after 45 s; the margin covers brokers that check keepalive lazily.
+STALE_WILL_S = 60
+
 
 @dataclass
 class DeviceRecord:
@@ -51,6 +60,10 @@ class DeviceRecord:
     last_ack_status: str | None = None
     telemetry_count: int = 0
     command_count: int = 0
+    # When the current MQTT session announced itself online. Only used to
+    # recognise a stale Last Will from the session before it (see
+    # ``DeviceRegistry.is_stale_will``); not part of the API payload.
+    online_since_ts: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -80,9 +93,10 @@ class DeviceRecord:
 class DeviceRegistry:
     """Collection of :class:`DeviceRecord`, updated only from inbound MQTT."""
 
-    def __init__(self, offline_after_s: int = 90) -> None:
+    def __init__(self, offline_after_s: int = 90, stale_will_s: int = STALE_WILL_S) -> None:
         self._devices: dict[str, DeviceRecord] = {}
         self._offline_after_ms = offline_after_s * 1000
+        self._stale_will_ms = stale_will_s * 1000
 
     # ------------------------------------------------------------ accessors --
     def get(self, device_id: str) -> DeviceRecord | None:
@@ -142,13 +156,48 @@ class DeviceRegistry:
             rec.last_command_id = msg.last_command_id
         return rec
 
+    def is_stale_will(self, msg: StatusMessage) -> bool:
+        """True for a Last Will left over from the device's previous session.
+
+        A node that reboots never sends DISCONNECT, so the broker still holds
+        the old session and its will. The node is back and has published
+        ``online`` long before the broker gives up on the old session (up to
+        1.5 x keepalive later) or drops it on takeover, and the old will then
+        arrives *after* the new ``online``. Taken at face value it marks a
+        healthy, freshly booted board offline, and -- since the will was built
+        by the old image -- also rolls its firmware version back, which is how
+        this showed up after an OTA update.
+
+        The current session's own will cannot arrive that early: the broker
+        only sends it once the node has been silent for 1.5 x keepalive, and
+        the node said ``online`` when it connected. So a will that arrives
+        within that window of the last ``online`` belongs to the old session.
+        A board that really dies that soon is still caught, later, by the
+        timeout sweep or by an unanswered command.
+        """
+        if msg.online or msg.reason != WILL_REASON:
+            return False
+        rec = self._devices.get(msg.device_id)
+        if rec is None or not rec.online or rec.online_since_ts is None:
+            return False
+        return msg.ts - rec.online_since_ts < self._stale_will_ms
+
     def apply_status(self, msg: StatusMessage) -> DeviceRecord:
         rec = self.ensure(msg.device_id)
+        if msg.online:
+            # Every ``online`` is published on a fresh connect, and a reboot
+            # usually lands here while the old session still counts as
+            # online, so this moves on every one, not only on a transition.
+            rec.online_since_ts = msg.ts
         rec.online = msg.online
         rec.role = msg.role
         rec.mode = msg.mode
-        rec.ip = msg.ip or rec.ip
-        rec.firmware = msg.firmware or rec.firmware
+        if msg.online:
+            # An offline status is the will, written at boot by whichever
+            # image was running then; it says nothing current about the
+            # address or the firmware.
+            rec.ip = msg.ip or rec.ip
+            rec.firmware = msg.firmware or rec.firmware
         rec.last_seen_ts = msg.ts
         return rec
 

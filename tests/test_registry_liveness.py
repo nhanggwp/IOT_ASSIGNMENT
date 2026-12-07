@@ -222,3 +222,92 @@ async def test_a_device_that_answers_stays_online() -> None:
 
     assert result.status == "applied"
     assert rec.online is True
+
+
+# --------------------------------------------------------------------------- #
+# A stale Last Will after a reboot
+# --------------------------------------------------------------------------- #
+# A node that reboots never sends DISCONNECT. It is back and has said "online"
+# before the broker gives up on its old session, and the old session's will --
+# built by the image that was running then -- arrives afterwards. Found after
+# an OTA update: the board was running 1.1 and answering, the dashboard said
+# offline, firmware 1.0.
+
+
+def _will(device_id: str, ts: int, firmware: str = "1.0") -> StatusMessage:
+    return StatusMessage(
+        device_id=device_id, ts=ts, online=False, role=DeviceRole.CONTROLLER_NODE,
+        firmware=firmware, reason="connection lost",
+    )
+
+
+def _online(device_id: str, ts: int, firmware: str = "1.1") -> StatusMessage:
+    return StatusMessage(
+        device_id=device_id, ts=ts, online=True, role=DeviceRole.CONTROLLER_NODE,
+        firmware=firmware, reason="boot", ip="10.0.0.5",
+    )
+
+
+def test_will_from_the_previous_session_is_recognised() -> None:
+    reg = DeviceRegistry(offline_after_s=GRACE_S)
+    t = now_ms()
+    reg.apply_status(_online("ctrl-1", t - 600_000, firmware="1.0"))
+    reg.apply_status(_online("ctrl-1", t))  # rebooted into 1.1
+    assert reg.is_stale_will(_will("ctrl-1", t + 30_000))
+
+
+def test_will_long_after_online_is_believed() -> None:
+    reg = DeviceRegistry(offline_after_s=GRACE_S)
+    t = now_ms()
+    reg.apply_status(_online("ctrl-1", t))
+    will = _will("ctrl-1", t + 10 * 60_000, firmware="1.1")
+    assert not reg.is_stale_will(will)
+    rec = reg.apply_status(will)
+    assert rec.online is False
+
+
+def test_offline_with_another_reason_is_never_treated_as_a_will() -> None:
+    reg = DeviceRegistry(offline_after_s=GRACE_S)
+    t = now_ms()
+    reg.apply_status(_online("ctrl-1", t))
+    clean = StatusMessage(
+        device_id="ctrl-1", ts=t + 1_000, online=False,
+        role=DeviceRole.CONTROLLER_NODE, reason="shutdown",
+    )
+    assert not reg.is_stale_will(clean)
+
+
+def test_offline_status_does_not_roll_the_firmware_back() -> None:
+    reg = DeviceRegistry(offline_after_s=GRACE_S)
+    t = now_ms()
+    reg.apply_status(_online("ctrl-1", t))
+    rec = reg.apply_status(_will("ctrl-1", t + 10 * 60_000, firmware="1.0"))
+    assert rec.firmware == "1.1"
+    assert rec.ip == "10.0.0.5"
+
+
+def test_status_handler_ignores_the_stale_will() -> None:
+    """Nothing downstream sees it: no offline flag, no CoreIOT disconnect."""
+    from homepilot_gateway.services.telemetry import TelemetryService
+
+    class Sink:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        async def device_disconnect(self, device_id: str) -> None:
+            self.calls.append(device_id)
+
+    reg = DeviceRegistry(offline_after_s=GRACE_S)
+    sink = Sink()
+    svc = TelemetryService(
+        registry=reg, db=None, bus=EventBus(), mqtt=None, coreiot=sink,  # type: ignore[arg-type]
+    )
+
+    t = now_ms()
+    reg.apply_status(_online("ctrl-1", t))
+    asyncio.run(svc.handle_status(_will("ctrl-1", t + 20_000)))
+
+    rec = reg.get("ctrl-1")
+    assert rec.online is True
+    assert rec.firmware == "1.1"
+    assert sink.calls == []

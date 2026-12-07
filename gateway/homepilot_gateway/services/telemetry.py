@@ -166,6 +166,12 @@ class TelemetryService:
 
     async def handle_status(self, msg: StatusMessage) -> None:
         """MQTT handler for ``homepilot/devices/+/status`` (presence / LWT)."""
+        if self._registry.is_stale_will(msg):
+            # The previous session's will, arriving after the rebooted node is
+            # already back. Acting on it would show the node offline, roll its
+            # firmware version back and disconnect it on CoreIOT.
+            log.info("presence: ignoring stale last will from %s's previous session", msg.device_id)
+            return
         was_online = (rec := self._registry.get(msg.device_id)) is not None and rec.online
         rec = self._registry.apply_status(msg)
         if was_online != msg.online:
