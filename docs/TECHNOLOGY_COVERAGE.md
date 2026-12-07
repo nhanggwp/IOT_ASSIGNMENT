@@ -259,8 +259,12 @@ board's own offline rule (R1, T06: motion and `light_raw < 500`), so on camera
 the two could not be told apart. It is now `humidity_pct > 82` → alarm
 `High humidity` (MINOR) → `setLightColor` `{"color": "#0000FF"}`, and clearing
 the alarm sends `setLightState false`. The second row of the table above was
-measured on the old motion-and-dark rule; the humidity rule has not been
-verified on the live tenant yet.
+measured on the old motion-and-dark rule. The humidity rule was then run on
+the live tenant with the board's local rules disabled
+(`/rules?enabled=0`), reading the controller's state through the gateway:
+humidity 82.51 % → light on `0,0,255`; 30.98 °C → fan on; 29.59 °C → fan off
+(10 s later); humidity 81.67 % → light off. Four RPCs, one per alarm
+transition.
 
 *Known sensitivity:* the temperature filter treats a message **without**
 `temperature_c` as false, so any telemetry message that lacks it clears the
