@@ -16,6 +16,7 @@ evaluation.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Protocol
 
@@ -34,7 +35,7 @@ from ..bus import EventBus
 from ..coreiot.client import anomaly_values
 from ..db import Database
 from ..mqtt.client import MqttBridge
-from ..registry import DeviceRegistry
+from ..registry import WILL_REASON, DeviceRegistry
 from .automation import AutomationEngine
 
 log = logging.getLogger(__name__)
@@ -87,8 +88,11 @@ class TelemetryService:
         detector: AnomalyDetectorProtocol | None = None,
         coreiot: CoreIotSinkProtocol | None = None,
         publish_anomalies: bool = True,
+        commands: Any = None,
     ) -> None:
         self._registry = registry
+        self._commands = commands
+        self._will_checks: set[asyncio.Task[None]] = set()
         self._db = db
         self._bus = bus
         self._mqtt = mqtt
@@ -199,6 +203,38 @@ class TelemetryService:
                     await self._coreiot.device_disconnect(msg.device_id)
             except Exception:
                 log.debug("coreiot: node presence push failed", exc_info=True)
+        if not msg.online and msg.reason == WILL_REASON and rec.role == DeviceRole.CONTROLLER_NODE:
+            self._check_will(msg.device_id)
+
+    def _check_will(self, device_id: str) -> None:
+        """Ask a controller whether it is really gone.
+
+        A will is retained on the broker. A gateway that starts after the
+        controller's last reboot can find the previous session's will there
+        and nothing newer -- the node's own ``online`` was published before the
+        will and the will replaced it. The controller then looks offline, is
+        disconnected on CoreIOT, and stays that way because it speaks only
+        when spoken to. So the gateway asks: a board that answers publishes
+        its state, which puts it back online here and on CoreIOT. One that
+        does not answer stays offline, as the will said.
+        """
+        if self._commands is None:
+            return
+
+        async def ask() -> None:
+            try:
+                result = await self._commands.send(
+                    "request_state", device_id=device_id, issued_by="system",
+                )
+            except Exception:
+                log.debug("presence: could not ask %s for its state", device_id, exc_info=True)
+                return
+            if getattr(result, "acknowledged", False):
+                log.info("presence: %s answered after its last will; it is online", device_id)
+
+        task = asyncio.get_running_loop().create_task(ask())
+        self._will_checks.add(task)
+        task.add_done_callback(self._will_checks.discard)
 
     # ------------------------------------------------------------ stages --
     async def _run_detector(self, msg: TelemetryMessage) -> AnomalyEvent | None:

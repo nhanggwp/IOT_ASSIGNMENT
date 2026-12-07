@@ -140,6 +140,7 @@ async def _build_services(app: FastAPI, settings: Settings) -> None:
         registry=registry, db=db, bus=bus, mqtt=mqtt,
         automation=automation, detector=detector, coreiot=coreiot_client,
         publish_anomalies=settings.anomaly_publish_events,
+        commands=commands,
     )
     app.state.telemetry = telemetry
 

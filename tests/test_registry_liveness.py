@@ -318,3 +318,53 @@ def test_status_handler_ignores_the_stale_will() -> None:
     assert rec.online is True
     assert rec.firmware == "1.1"
     assert sink.calls == []
+
+
+def test_a_will_found_on_startup_makes_the_gateway_ask_the_controller() -> None:
+    """The retained will may be all a freshly started gateway finds."""
+    from homepilot_gateway.services.telemetry import TelemetryService
+
+    class Commands:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, str | None]] = []
+
+        async def send(self, action: str, params: Any = None, *, device_id: str | None = None,
+                       issued_by: Any = None, **_: Any) -> Any:
+            self.sent.append((action, device_id))
+            return type("Result", (), {"acknowledged": True})()
+
+    async def run() -> list[tuple[str, str | None]]:
+        commands = Commands()
+        svc = TelemetryService(
+            registry=DeviceRegistry(offline_after_s=GRACE_S), db=None,  # type: ignore[arg-type]
+            bus=EventBus(), mqtt=None, commands=commands,  # type: ignore[arg-type]
+        )
+        await svc.handle_status(_will("ctrl-1", now_ms()))
+        await asyncio.sleep(0)
+        return commands.sent
+
+    assert asyncio.run(run()) == [("request_state", "ctrl-1")]
+
+
+def test_a_sensor_will_is_not_questioned() -> None:
+    """A sensor node takes no commands; its telemetry is its liveness."""
+    from homepilot_gateway.services.telemetry import TelemetryService
+
+    class Commands:
+        sent = 0
+
+        async def send(self, *a: Any, **k: Any) -> Any:
+            Commands.sent += 1
+
+    async def run() -> None:
+        svc = TelemetryService(
+            registry=DeviceRegistry(offline_after_s=GRACE_S), db=None,  # type: ignore[arg-type]
+            bus=EventBus(), mqtt=None, commands=Commands(),  # type: ignore[arg-type]
+        )
+        will = StatusMessage(device_id="sensor-1", online=False, role=DeviceRole.SENSOR_NODE,
+                             reason="connection lost")
+        await svc.handle_status(will)
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert Commands.sent == 0
