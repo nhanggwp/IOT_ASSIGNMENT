@@ -24,11 +24,11 @@ With ``gateway_mode`` on (T15), the same session also speaks the ThingsBoard
 The gateway's own ``v1/devices/me/*`` traffic is kept, so a dashboard and rule
 chain bound to the gateway device keep working alongside the per-node devices.
 
-**This code has not been run against a live CoreIOT tenant.** It is written to
-the documented ThingsBoard device API and exercised against a local broker in
-``tests/test_coreiot_bridge.py``, which proves the payload shapes and the RPC
-round-trip but *not* that the hosted platform accepts them. ``is_verified``
-stays False until a real connection succeeds, and the gateway reports that
+Both modes have run against the live CoreIOT tenant (the device API since
+2026-11-24, the gateway API since 2026-12-08; see
+``docs/TECHNOLOGY_COVERAGE.md``). The payload shapes and the RPC round trip are
+also pinned by tests against a local broker. ``is_verified`` stays False until
+a real connection succeeds in the current process, and the gateway reports that
 state rather than implying integration. See ``docs/COREIOT_SETUP.md``.
 """
 

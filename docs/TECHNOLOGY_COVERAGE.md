@@ -33,8 +33,8 @@ Named V1–V4 so they cannot be mistaken for course codes.
 | T11 | CoreIOT Dashboard | 1.0 | **V1** | — |
 | T12 | CoreIOT RuleChain | 1.0 | **V1** | — |
 | T13 | Alert Notifications | 0.5 | **V1** | — |
-| T14 | OTA Firmware Update (CoreIOT) | 2.0 | V3 → partly V1 | The 1.0 → 1.1 cycle through CoreIOT |
-| T15 | CoreIOT Gateway ↔ Local Gateway | 2.0 | V2 | Child devices on the live tenant |
+| T14 | OTA Firmware Update (CoreIOT) | 2.0 | **V1** | — |
+| T15 | CoreIOT Gateway ↔ Local Gateway | 2.0 | **V1** | — |
 | N01 | LLM assistant | bonus | V2 + one live call | — |
 | N02 | Vietnamese voice (STT) | bonus | V3 for the model, V2 for the pipeline | Real speech through PhoWhisper |
 
@@ -291,7 +291,7 @@ MOBILE_APP; SMS is not available. No email has been observed in an inbox yet.
 
 ## T14 — OTA Firmware Update (CoreIOT)
 
-**Level: V3 for the update cycle; V1 for the base image.** This is CoreIOT's
+**Level: V1.** This is CoreIOT's
 own OTA (ThingsBoard OTA updates): the package is uploaded to CoreIOT and
 assigned to the controller's device there; the board polls the shared
 attributes and downloads over HTTPS from `/api/v1/{token}/firmware`. There is
@@ -317,14 +317,20 @@ board tag is in the title and the marker, so an ESP32-classic package
 reports firmware `1.0` on `/status` and prints its identity marker
 `HomePilot:T14:controller:yolobit_s3:1.0!`. A device `HomePilot-Controller`
 exists in the tenant for it.
-*Not yet verified:* the OTA cycle itself — the controller's CoreIOT access
-token still has to be put in `secrets.h`, then 1.1 uploaded and assigned.
+*Verified on the live tenant (2026-12-07):* package
+`HomePilot-controller-yolobit_s3` 1.1 uploaded and assigned to
+`HomePilot-Controller`; the board, running 1.0 on mains power with no USB
+data connection, picked it up and reported `fw_state` QUEUED / INITIATED
+22:59:54, DOWNLOADING 23:00:00, DOWNLOADED 23:00:24, VERIFIED 23:00:27,
+UPDATING 23:00:30 and UPDATED 23:00:45, with `current_fw_version` `1.1`. The
+purple boot flash was filmed, and the local dashboard's firmware chip moved
+from v1.0 to v1.1 when the rebooted node announced itself.
 
 ---
 
 ## T15 — CoreIOT Gateway ↔ Local Gateway
 
-**Level: V2.** With `COREIOT_GATEWAY_MODE=true` the local gateway also speaks
+**Level: V1.** With `COREIOT_GATEWAY_MODE=true` the local gateway also speaks
 the ThingsBoard **Gateway MQTT API** on its existing CoreIOT connection, so each
 ESP32 node shows up on the platform as a device of its own instead of being
 folded into the one gateway device
@@ -353,8 +359,15 @@ by default.
 standing in for CoreIOT — wire format of connect / telemetry / attributes /
 disconnect, the RPC round trip with its id, malformed RPCs dropped, nothing on
 `v1/gateway/*` when the mode is off, replay on reconnect, and per-node routing.
-*Not yet verified:* the child devices on the live tenant (needs the gateway
-flag on the `IOT_Assignment` device).
+*Verified on the live tenant (2026-12-08):* with "Is gateway" set on
+`IOT_Assignment` and the mode on, CoreIOT created `esp32-sensor-01` (type
+`HomePilot sensor node`) and `esp32-controller-01` (type `HomePilot controller
+node`) on their own. The sensor's readings arrived as that device's telemetry,
+and the controller's `light_on` / `fan_on` / `fan_speed` as its. Two-way RPC
+`setLightState` to `esp32-controller-01` from the platform's REST API came
+back `acknowledged: true, status: applied` in about 0.4 s, and a switch widget
+bound to `esp32-controller-01` on the HomePilot dashboard turned the board's
+light on and off.
 
 ---
 
