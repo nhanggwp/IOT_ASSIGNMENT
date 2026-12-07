@@ -81,14 +81,18 @@ export function SensorGrid({
 
       <Tile label="Độ ẩm" unit="%" value={round(readings?.humidity_pct)} stale={stale} />
 
+      {/* The raw ADC count, the same number CoreIOT shows. The firmware's
+       * light_lux_est is only that count rescaled to 0-1000, not a calibrated
+       * lux reading, so it is not labelled lux here. */}
       <Tile
         label="Ánh sáng"
-        value={round(readings?.light_lux_est ?? readings?.light_raw, 0)}
-        unit={readings?.light_lux_est != null ? "lux" : undefined}
+        value={round(readings?.light_raw ?? readings?.light_lux_est, 0)}
         stale={stale}
       >
-        {readings?.light_lux_est == null && readings?.light_raw != null ? (
-          <Chip>giá trị ADC thô</Chip>
+        {readings?.light_raw != null ? (
+          <Chip>ADC thô · 0–4095</Chip>
+        ) : readings?.light_lux_est != null ? (
+          <Chip>ước lượng 0–1000</Chip>
         ) : null}
       </Tile>
 
