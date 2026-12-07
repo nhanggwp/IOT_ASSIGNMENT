@@ -9,11 +9,11 @@
 import { Automations } from "@/components/Automations";
 import { Chat } from "@/components/Chat";
 import { DeviceControls } from "@/components/DeviceControls";
+import { DeviceList } from "@/components/DeviceList";
 import { EventFeed } from "@/components/EventFeed";
 import { SensorGrid } from "@/components/SensorGrid";
 import { StatusBar } from "@/components/StatusBar";
 import { TelemetryChart } from "@/components/TelemetryChart";
-import { Chip } from "@/components/ui";
 import { useLiveState } from "@/lib/useLiveState";
 
 export default function Page() {
@@ -41,8 +41,12 @@ export default function Page() {
           <Automations tick={live.telemetryTick} />
         </div>
 
-        <div className="min-w-0 space-y-4">
+        {/* A flex column, not space-y: the feed takes what height is left in
+            the row. With `h-full` it took the whole row's height on top of the
+            cards above it and ran out of the grid over the footer. */}
+        <div className="flex min-w-0 flex-col gap-4">
           <Chat />
+          <DeviceList devices={live.devices} />
           <EventFeed events={live.feed} />
         </div>
       </div>
@@ -52,11 +56,6 @@ export default function Page() {
           Mọi trạng thái hiển thị đều đến từ tin nhắn MQTT do thiết bị gửi về — không có trạng thái
           nào được giả lập ở phía giao diện.
         </span>
-        {live.devices.map((d) => (
-          <Chip key={d.device_id} tone={d.online ? "live" : "neutral"} dot={d.online}>
-            {d.device_id} · {d.role} · fw {d.firmware}
-          </Chip>
-        ))}
       </footer>
     </main>
   );

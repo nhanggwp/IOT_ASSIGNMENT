@@ -40,7 +40,7 @@ export function EventFeed({ events }: { events: EventRow[] }) {
   const anomalies = events.filter((e) => e.type === "anomaly").length;
 
   return (
-    <Card className="flex h-full flex-col">
+    <Card className="flex flex-1 flex-col">
       <CardTitle
         eyebrow="Theo dõi"
         title="Dòng sự kiện"

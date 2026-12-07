@@ -172,7 +172,7 @@ export function Chat() {
   };
 
   return (
-    <Card className="flex h-full min-h-[520px] flex-col">
+    <Card className="flex min-h-[520px] flex-col">
       <CardTitle
         eyebrow="Trợ lý"
         title="Ra lệnh bằng tiếng Việt"
