@@ -34,7 +34,7 @@ Named V1–V4 so they cannot be mistaken for course codes.
 | T12 | CoreIOT RuleChain | 1.0 | **V1** | — |
 | T13 | Alert Notifications | 0.5 | **V1** | — |
 | T14 | OTA Firmware Update (CoreIOT) | 2.0 | **V1** | — |
-| T15 | CoreIOT Gateway ↔ Local Gateway | 2.0 | **V1** | — |
+| T15 | IoT Gateway on CoreIOT synchronized with the local IoT Gateway | 2.0 | **V1** | — |
 | N01 | LLM assistant | bonus | V2 + one live call | — |
 | N02 | Vietnamese voice (STT) | bonus | V3 for the model, V2 for the pipeline | Real speech through PhoWhisper |
 
@@ -328,7 +328,7 @@ from v1.0 to v1.1 when the rebooted node announced itself.
 
 ---
 
-## T15 — CoreIOT Gateway ↔ Local Gateway
+## T15 — IoT Gateway on CoreIOT synchronized with the local IoT Gateway
 
 **Level: V1.** With `COREIOT_GATEWAY_MODE=true` the local gateway also speaks
 the ThingsBoard **Gateway MQTT API** on its existing CoreIOT connection, so each
