@@ -387,5 +387,7 @@ into `set_light(state=on, color=đỏ)`, acknowledged over MQTT.
 **Level: V3 for the model, V2 for the pipeline.** PhoWhisper
 (`vinai/PhoWhisper-small`) loaded lazily; ffmpeg converts WebM/Opus to 16 kHz
 mono WAV; the upload is deleted after transcription (asserted by a test); the
-transcript is returned for review, **not** executed. 26 tests. PhoWhisper's
+API returns the transcript and does not execute it; the dashboard then sends it
+straight to the assistant, which maps near-miss transcriptions onto the device
+command they resemble and asks back when unsure. 26 tests. PhoWhisper's
 accuracy on real Vietnamese speech has not been measured here.

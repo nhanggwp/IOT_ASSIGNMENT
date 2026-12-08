@@ -1,13 +1,16 @@
 "use client";
 
 /*
- * Microphone capture -> gateway STT -> text in the composer.
+ * Microphone capture -> gateway STT -> straight to the assistant.
  *
- * The transcript is deliberately *not* sent to the assistant automatically.
- * PhoWhisper mishears, and a misheard sentence that actuates hardware without
- * review is the failure mode worth designing out: the user sees the text, can
- * correct it, and presses send. The gateway deletes the uploaded audio as soon
- * as it is transcribed, so nothing is retained either side.
+ * The transcript is sent as soon as it arrives, so speaking is one step.
+ * PhoWhisper mishears, so the misreading is handled downstream instead: the
+ * system prompt tells the assistant to map near-misses ("bật quà") onto the
+ * device command they resemble, say which command it understood, and ask back
+ * rather than act when it cannot tell. Lasting changes such as automations
+ * still wait for an explicit confirmation. The transcript shows up as the
+ * user's turn in the chat. The gateway deletes the uploaded audio as soon as it
+ * is transcribed, so nothing is retained either side.
  */
 
 import { useEffect, useRef, useState } from "react";

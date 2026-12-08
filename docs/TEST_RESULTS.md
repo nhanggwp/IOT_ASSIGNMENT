@@ -185,8 +185,12 @@ simulated device:
 So the LLM often recovers from a mis-transcription, **but not reliably**: the
 same input produced a different outcome on two consecutive calls at
 temperature 0.3. Voice is therefore a convenience path, not a dependable one.
-The dashboard already reflects this -- a transcript is placed in the composer
-for review and never auto-sent.
+The dashboard nevertheless sends a transcript to the assistant as soon as it
+arrives, so that speaking is one step. The trade-off is deliberate: a
+mis-transcription can now reach the assistant unreviewed. What limits the
+damage is the prompt (say which command was understood, ask back when unsure)
+and the confirmation gate on lasting changes such as automations; it does not
+make voice reliable.
 
 ### Three alternative models were measured. None is better.
 

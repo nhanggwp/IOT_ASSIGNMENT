@@ -298,7 +298,7 @@ export function Chat() {
           }}
           className="max-h-32 min-h-[52px] flex-1 resize-y rounded-field border border-ink/12 bg-white/60 px-4 py-3.5 text-[0.9375rem] placeholder:text-ink/30 disabled:opacity-50"
         />
-        <VoiceButton onTranscript={(t) => setDraft((d) => (d ? `${d} ${t}` : t))} disabled={busy} />
+        <VoiceButton onTranscript={(t) => send(t)} disabled={busy} />
         <Button onClick={() => send(draft)} disabled={busy || !draft.trim()}>
           Gửi
         </Button>
