@@ -8,9 +8,10 @@
  * system prompt tells the assistant to map near-misses ("bật quà") onto the
  * device command they resemble, say which command it understood, and ask back
  * rather than act when it cannot tell. Lasting changes such as automations
- * still wait for an explicit confirmation. The transcript shows up as the
- * user's turn in the chat. The gateway deletes the uploaded audio as soon as it
- * is transcribed, so nothing is retained either side.
+ * still wait for an explicit confirmation. The transcript gets no chat bubble
+ * of its own while the page is open (it is still stored with the session, so
+ * a reload shows it). The gateway deletes the uploaded audio as soon as it is
+ * transcribed, so nothing is retained either side.
  */
 
 import { useEffect, useRef, useState } from "react";

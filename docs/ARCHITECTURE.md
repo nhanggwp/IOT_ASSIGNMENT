@@ -143,7 +143,7 @@ If the ack never arrives, the response is still `202` with
 ```
 browser MediaRecorder → POST /api/stt/transcribe
   → written to a temp file, transcribed by PhoWhisper, file deleted
-  → transcript returned to the browser, shown as the user's turn
+  → transcript returned to the browser (no chat bubble of its own)
   → the dashboard sends it to the assistant straight away
 POST /api/ai/chat
   → DeepSeek tool-calling loop (bounded rounds)

@@ -114,13 +114,15 @@ export function Chat() {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
   }, [turns, busy, pending]);
 
-  const send = async (text: string) => {
+  // A voice command is sent without a bubble of its own: only the
+  // assistant's reply shows, and that reply says which command it understood.
+  const send = async (text: string, { showTurn = true }: { showTurn?: boolean } = {}) => {
     const message = text.trim();
     if (!message || busy) return;
-    setDraft("");
+    if (showTurn) setDraft("");
     setError(null);
     setPending(null);
-    setTurns((t) => [...t, { role: "user", text: message }]);
+    if (showTurn) setTurns((t) => [...t, { role: "user", text: message }]);
     setBusy(true);
     try {
       const r = await chat(message);
@@ -298,7 +300,7 @@ export function Chat() {
           }}
           className="max-h-32 min-h-[52px] flex-1 resize-y rounded-field border border-ink/12 bg-white/60 px-4 py-3.5 text-[0.9375rem] placeholder:text-ink/30 disabled:opacity-50"
         />
-        <VoiceButton onTranscript={(t) => send(t)} disabled={busy} />
+        <VoiceButton onTranscript={(t) => send(t, { showTurn: false })} disabled={busy} />
         <Button onClick={() => send(draft)} disabled={busy || !draft.trim()}>
           Gửi
         </Button>
