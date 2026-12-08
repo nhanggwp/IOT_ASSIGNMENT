@@ -429,3 +429,33 @@ class TestHistoryNotes:
         from homepilot_ai.llm.prompts import SYSTEM_PROMPT
 
         assert "Lịch sử không phải trạng" in SYSTEM_PROMPT
+
+
+class TestDroppedConnection:
+    """A keep-alive connection the server already closed costs one retry, not the chat."""
+
+    def _agent(self, app, handler):
+        return DeepSeekAgent(
+            api_key="test-key", tools=app.state.tool_registry,
+            client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+
+    async def test_one_dropped_connection_is_retried(self, app, virtual_device):
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            if len(calls) == 1:
+                raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+            return httpx.Response(200, json=assistant_text("Chào bạn!"))
+
+        reply = await self._agent(app, handler).chat("Xin chào")
+        assert reply.text == "Chào bạn!"
+        assert len(calls) == 2
+
+    async def test_a_second_drop_is_reported(self, app, virtual_device):
+        def handler(request):
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+
+        with pytest.raises(LLMError, match="could not reach DeepSeek"):
+            await self._agent(app, handler).chat("Xin chào")

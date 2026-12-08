@@ -282,19 +282,30 @@ class DeepSeekAgent:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
 
-        try:
-            resp = await self._http().post(
-                f"{self._base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self._api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-        except httpx.TimeoutException as exc:
-            raise LLMError(f"DeepSeek timed out after {self._timeout_s:.0f}s") from exc
-        except httpx.HTTPError as exc:
-            raise LLMError(f"could not reach DeepSeek: {exc}") from exc
+        # One retry for a dropped connection. The client keeps connections open
+        # between chats; after a quiet spell the server has often closed one,
+        # and the first request on it fails with "Server disconnected without
+        # sending a response". Retrying is safe: a completion only proposes
+        # tool calls, and nothing runs until a response has arrived.
+        for attempt in (1, 2):
+            try:
+                resp = await self._http().post(
+                    f"{self._base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {self._api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+                break
+            except httpx.TimeoutException as exc:
+                raise LLMError(f"DeepSeek timed out after {self._timeout_s:.0f}s") from exc
+            except (httpx.RemoteProtocolError, httpx.ConnectError) as exc:
+                if attempt == 2:
+                    raise LLMError(f"could not reach DeepSeek: {exc}") from exc
+                log.info("llm: connection to DeepSeek dropped (%s); retrying once", exc)
+            except httpx.HTTPError as exc:
+                raise LLMError(f"could not reach DeepSeek: {exc}") from exc
 
         if resp.status_code == 401:
             raise LLMError("DeepSeek rejected the API key (401). Check DEEPSEEK_API_KEY.")
