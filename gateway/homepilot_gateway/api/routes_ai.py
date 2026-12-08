@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -18,6 +19,42 @@ router = APIRouter(prefix="/api/ai", tags=["ai"])
 #: Turns of prior conversation replayed to the model. Enough for "and the fan
 #: too" to resolve, small enough to keep latency and token cost predictable.
 HISTORY_TURNS = 8
+# The model sometimes copies the history note into its own reply; drop it.
+_ECHOED_NOTE = re.compile(r"\s*\[ghi chú hệ thống:[^\]]*\]")
+
+
+def _tool_note(tools: list[dict[str, Any]]) -> str:
+    """One line saying what an earlier assistant turn actually ran."""
+    if not tools:
+        return "[ghi chú hệ thống: lượt này không gọi tool nào, không thiết bị nào thay đổi]"
+    parts = []
+    for t in tools:
+        result = t.get("result") if isinstance(t.get("result"), dict) else {}
+        outcome = result.get("status") or ("error" if "error" in result else "ok")
+        args = ", ".join(f"{k}={v}" for k, v in (t.get("arguments") or {}).items())
+        parts.append(f"{t.get('name')}({args}) -> {outcome}")
+    return "[ghi chú hệ thống: lượt này đã gọi " + "; ".join(parts) + "]"
+
+
+def history_messages(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Earlier turns as plain user/assistant messages for the model.
+
+    Tool-call messages are not replayed: without their matching tool results
+    the provider rejects the request. Their text alone misleads, though. An
+    old reply saying "Đã tắt đèn" reads like an action, and the model then
+    answers the next request from it ("đèn đã tắt rồi") without calling a tool,
+    although the light may have changed since. So every assistant turn carries
+    a note of the tools it actually ran.
+    """
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        if r["role"] not in ("user", "assistant") or not r["content"]:
+            continue
+        content = r["content"]
+        if r["role"] == "assistant":
+            content = f"{content}\n{_tool_note(r.get('tools') or [])}"
+        out.append({"role": r["role"], "content": content})
+    return out
 
 
 @router.get("/status", summary="Whether the assistant is configured and usable")
@@ -45,13 +82,7 @@ async def chat(
     history: list[dict[str, Any]] = []
     if req.use_history:
         rows = await db.chat_history(req.session_id, limit=HISTORY_TURNS * 2)
-        # Only plain user/assistant turns: replaying tool-call messages without
-        # their matching tool results would make the provider reject the request.
-        history = [
-            {"role": r["role"], "content": r["content"]}
-            for r in rows
-            if r["role"] in ("user", "assistant") and r["content"]
-        ]
+        history = history_messages(rows)
 
     controller = registry.primary_controller()
     try:
@@ -65,6 +96,7 @@ async def chat(
     except LLMError as exc:
         log.warning("chat failed: %s", exc)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    reply.text = _ECHOED_NOTE.sub("", reply.text or "").strip()
 
     await db.add_chat_message(req.session_id, now_ms(), "user", req.message)
     await db.add_chat_message(

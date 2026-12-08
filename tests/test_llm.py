@@ -385,3 +385,47 @@ class TestColourParsing:
 
     def test_describe_round_trips(self):
         assert describe(parse_color("đỏ")) == "do"
+
+
+class TestHistoryNotes:
+    """Replayed history says which tools each earlier reply really ran."""
+
+    def test_a_reply_without_tools_is_marked_as_changing_nothing(self):
+        from homepilot_gateway.api.routes_ai import history_messages
+
+        msgs = history_messages([
+            {"role": "user", "content": "tắt đèn đi", "tools": []},
+            {"role": "assistant", "content": "Đã tắt đèn.", "tools": []},
+        ])
+        assert msgs[0] == {"role": "user", "content": "tắt đèn đi"}
+        assert msgs[1]["content"].startswith("Đã tắt đèn.")
+        assert "không gọi tool nào" in msgs[1]["content"]
+
+    def test_a_reply_with_tools_lists_them_and_their_outcome(self):
+        from homepilot_gateway.api.routes_ai import history_messages
+
+        msgs = history_messages([{
+            "role": "assistant", "content": "Đã bật đèn.",
+            "tools": [{"name": "set_light", "arguments": {"state": "on"},
+                       "result": {"status": "applied", "acknowledged": True}}],
+        }])
+        assert "set_light(state=on) -> applied" in msgs[0]["content"]
+
+    def test_empty_and_other_roles_are_skipped(self):
+        from homepilot_gateway.api.routes_ai import history_messages
+
+        assert history_messages([
+            {"role": "assistant", "content": "", "tools": []},
+            {"role": "tool", "content": "{}", "tools": []},
+        ]) == []
+
+    def test_an_echoed_note_is_removed_from_the_reply(self):
+        from homepilot_gateway.api.routes_ai import _ECHOED_NOTE
+
+        text = "Đã bật đèn.\n[ghi chú hệ thống: lượt này đã gọi set_light(state=on) -> applied]"
+        assert _ECHOED_NOTE.sub("", text).strip() == "Đã bật đèn."
+
+    def test_the_prompt_requires_a_tool_call_for_every_control_request(self):
+        from homepilot_ai.llm.prompts import SYSTEM_PROMPT
+
+        assert "Lịch sử không phải trạng" in SYSTEM_PROMPT
